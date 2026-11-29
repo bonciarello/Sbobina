@@ -23,7 +23,10 @@ func makeModel(hasKey: Bool = true) -> AppModel {
         store: TranscriptStore(directory: URL(fileURLWithPath: "/tmp/Trascrizioni")),
         defaults: UserDefaults(suiteName: "sbobina.snapshots.\(UUID().uuidString)")!,
         loginItem: FakeLoginItem(isEnabled: true),
-        makeClient: { DeepgramClient(apiKey: $0) }
+        makeClient: { DeepgramClient(apiKey: $0) },
+        models: WhisperModelStore(directory: URL(fileURLWithPath: "/tmp/Sbobina-snapshots-modelli")),
+        whisper: WhisperEngine(),
+        downloadModel: { _, _, _ in }
     )
 }
 
@@ -71,6 +74,28 @@ let scenes: [(name: String, model: AppModel)] = [
     ("impostazioni", {
         let model = makeModel()
         model.applyPreviewState(balance: balance, keyCheck: .valid, screen: .settings)
+        return model
+    }()),
+    ("whisper", {
+        let model = makeModel()
+        model.applyPreviewState(
+            jobs: [
+                TranscriptionJob(source: source("Riunione di progetto.m4a"), state: .queued),
+                TranscriptionJob(source: source("Lezione 13 - Diritto privato.mp4"), state: .recognizing(0.38)),
+                TranscriptionJob(source: source("Lezione 12 - Diritto privato.mp4"), state: .done(saved("Lezione 12 - Diritto privato.txt"))),
+            ],
+            engine: .whisper,
+            installedModels: [.accurata]
+        )
+        return model
+    }()),
+    ("impostazioni-whisper", {
+        let model = makeModel()
+        model.applyPreviewState(
+            screen: .settings,
+            engine: .whisper,
+            modelDownload: .init(model: .accurata, phase: .downloading(0.42))
+        )
         return model
     }()),
 ]

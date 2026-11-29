@@ -27,7 +27,10 @@ struct MainScreen: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             DropZone(model: model)
-            BalanceRow(model: model)
+            switch model.engine {
+            case .deepgram: BalanceRow(model: model)
+            case .whisper: LocalEngineRow(model: model)
+            }
 
             if !model.jobs.isEmpty {
                 Divider()
@@ -65,7 +68,7 @@ struct DropZone: View {
 
     var body: some View {
         Group {
-            if model.hasAPIKey {
+            if model.isReady {
                 Button {
                     model.chooseFiles()
                 } label: {
@@ -74,7 +77,7 @@ struct DropZone: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Scegli un audio o un video da trascrivere")
             } else {
-                missingKey
+                setupNeeded
             }
         }
         .background(shape.fill(isTargeted ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04)))
@@ -108,14 +111,51 @@ struct DropZone: View {
         .contentShape(shape)
     }
 
-    private var missingKey: some View {
+    private var setupNeeded: some View {
         VStack(spacing: 8) {
-            Text("Serve la chiave API di Deepgram")
-                .multilineTextAlignment(.center)
-            Button("Apri Impostazioni") { model.screen = .settings }
+            if model.engine == .whisper, let download = model.modelDownload {
+                Text("Download del modello Whisper…")
+                switch download.phase {
+                case .downloading(let fraction):
+                    ProgressView(value: fraction)
+                        .controlSize(.small)
+                        .frame(maxWidth: 180)
+                    Text("\(Int(fraction * 100))% di \(download.model.formattedSize)")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                case .verifying:
+                    ProgressView().controlSize(.small)
+                    Text("Verifica del file…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text(model.engine == .deepgram ? "Serve la chiave API di Deepgram" : "Serve un modello Whisper da scaricare")
+                    .multilineTextAlignment(.center)
+                Button("Apri Impostazioni") { model.screen = .settings }
+            }
         }
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, minHeight: 124)
+    }
+}
+
+/// Al posto del saldo, quando si trascrive sul Mac.
+struct LocalEngineRow: View {
+    let model: AppModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Whisper sul Mac")
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text("Qualità \(model.whisperModel.label.lowercased())")
+            Image(systemName: "lock.fill")
+                .foregroundStyle(.secondary)
+                .help("I file non lasciano questo Mac")
+                .accessibilityLabel("I file non lasciano questo Mac")
+        }
     }
 }
 

@@ -12,11 +12,14 @@ public struct PreparedMedia: Equatable, Sendable {
 public enum MediaError: Error, Equatable, LocalizedError {
     case unreadable
     case noAudioTrack
+    /// AVFoundation non sa decodificarlo, quindi Whisper locale non può leggerlo.
+    case unsupportedLocally
 
     public var errorDescription: String? {
         switch self {
         case .unreadable: "Impossibile leggere il file."
         case .noAudioTrack: "Il video non contiene audio."
+        case .unsupportedLocally: "Whisper locale non legge questo formato: convertilo in M4A o usa Deepgram."
         }
     }
 }

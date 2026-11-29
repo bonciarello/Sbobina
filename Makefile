@@ -1,11 +1,16 @@
 APP := build/Sbobina.app
 INSTALLED := /Applications/Sbobina.app
 
-.PHONY: app install uninstall test snapshots icon mock clean
+.PHONY: app dist install uninstall test snapshots icon mock clean
 
 ## Compila e assembla build/Sbobina.app
 app:
 	./scripts/build-app.sh
+
+## Comprime l'app in build/Sbobina.zip, pronta da allegare a una release
+dist: app
+	rm -f build/Sbobina.zip
+	ditto -c -k --keepParent "$(APP)" build/Sbobina.zip
 
 ## Copia l'app in /Applications e la avvia (al primo avvio si registra per partire al login)
 install: app

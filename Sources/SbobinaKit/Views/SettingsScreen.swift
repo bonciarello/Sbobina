@@ -19,7 +19,23 @@ struct SettingsScreen: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Indietro")
 
-            apiKeySection
+            HStack {
+                Text("Trascrivi con")
+                Spacer()
+                Picker("Trascrivi con", selection: engineBinding) {
+                    ForEach(TranscriptionEngine.allCases) { engine in
+                        Text(engine.label).tag(engine)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
+
+            switch model.engine {
+            case .deepgram: apiKeySection
+            case .whisper: whisperSection
+            }
 
             Divider()
 
@@ -119,6 +135,108 @@ struct SettingsScreen: View {
         }
     }
 
+    // MARK: Whisper
+
+    private var whisperSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Qualità")
+                Spacer()
+                Picker("Qualità", selection: whisperModelBinding) {
+                    ForEach(WhisperModel.allCases) { option in
+                        Text("\(option.label) · \(option.formattedSize)").tag(option)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+            note("\(model.whisperModel.summary) Modello \(model.whisperModel.modelName).")
+            modelStatus
+                .padding(.top, 2)
+            if let issue = model.modelIssue {
+                Text(issue)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if model.otherModelsSize > 0, model.modelDownload == nil {
+                HStack(spacing: 4) {
+                    Text("Altri modelli sul Mac: \(model.otherModelsSize.formatted(.byteCount(style: .file))).")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Elimina") { model.deleteOtherModels() }
+                        .buttonStyle(.link)
+                }
+                .font(.callout)
+            }
+        }
+    }
+
+    @ViewBuilder private var modelStatus: some View {
+        let selected = model.whisperModel
+        if let download = model.modelDownload {
+            if download.model == selected {
+                VStack(alignment: .leading, spacing: 3) {
+                    switch download.phase {
+                    case .downloading(let fraction):
+                        ProgressView(value: fraction)
+                            .controlSize(.small)
+                            .accessibilityLabel("Download del modello")
+                        HStack(spacing: 4) {
+                            Text("Download \(Int(fraction * 100))% di \(selected.formattedSize)")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                            Spacer()
+                            cancelDownloadButton
+                        }
+                        .font(.callout)
+                    case .verifying:
+                        ProgressView()
+                            .progressViewStyle(.linear)
+                            .controlSize(.small)
+                            .accessibilityLabel("Verifica del modello")
+                        note("Verifica del file scaricato…")
+                    }
+                }
+            } else {
+                HStack(spacing: 4) {
+                    Text("Sta scaricando la qualità \(download.model.label.lowercased()).")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    cancelDownloadButton
+                }
+                .font(.callout)
+            }
+        } else if model.installedModels.contains(selected) {
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("Pronto. I file non lasciano questo Mac.")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Elimina") { model.deleteWhisperModel() }
+                    .buttonStyle(.link)
+                    .disabled(model.activity != .idle)
+                    .help("Cancella il modello dal disco")
+            }
+            .font(.callout)
+        } else {
+            HStack(spacing: 8) {
+                Button("Scarica \(selected.formattedSize)") { model.downloadWhisperModel() }
+                    .buttonStyle(.borderedProminent)
+                Text("Una volta sola, poi funziona anche offline.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var cancelDownloadButton: some View {
+        Button("Annulla") { model.cancelModelDownload() }
+            .buttonStyle(.link)
+    }
+
     private var removeButton: some View {
         Button("Rimuovi") { model.removeAPIKey() }
             .buttonStyle(.link)
@@ -140,6 +258,14 @@ struct SettingsScreen: View {
 
     private var languageBinding: Binding<TranscriptionLanguage> {
         Binding { model.language } set: { model.setLanguage($0) }
+    }
+
+    private var engineBinding: Binding<TranscriptionEngine> {
+        Binding { model.engine } set: { model.setEngine($0) }
+    }
+
+    private var whisperModelBinding: Binding<WhisperModel> {
+        Binding { model.whisperModel } set: { model.setWhisperModel($0) }
     }
 
     private var launchAtLoginBinding: Binding<Bool> {

@@ -37,6 +37,18 @@ struct JobRow: View {
                 .controlSize(.small)
                 .accessibilityLabel("Trascrizione in corso")
             caption("Trascrizione in corso…")
+        case .loadingModel:
+            ProgressView()
+                .progressViewStyle(.linear)
+                .controlSize(.small)
+                .accessibilityLabel("Caricamento del modello")
+            caption("Caricamento del modello…")
+        case .recognizing(let fraction):
+            ProgressView(value: fraction)
+                .controlSize(.small)
+                .accessibilityLabel("Trascrizione sul Mac")
+            caption("Trascrizione sul Mac \(Int(fraction * 100))%")
+                .monospacedDigit()
         case .done(let file):
             caption("Salvata come \(file.lastPathComponent)")
                 .lineLimit(1)
@@ -59,7 +71,7 @@ struct JobRow: View {
             }
         case .failed:
             iconButton("xmark", "Rimuovi dall'elenco") { model.remove(job.id) }
-        case .queued, .preparing, .uploading, .transcribing:
+        case .queued, .preparing, .uploading, .transcribing, .loadingModel, .recognizing:
             iconButton("xmark", "Annulla") { model.remove(job.id) }
         }
     }

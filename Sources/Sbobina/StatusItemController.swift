@@ -66,7 +66,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate, NSWindowDelegate 
         withObservationTracking {
             let title = switch model.activity {
             case .idle: ""
-            case .uploading(let fraction): " \(Int(fraction * 100))%"
+            case .progress(let fraction): " \(Int(fraction * 100))%"
             case .working: " …"
             }
             statusItem.button?.title = title

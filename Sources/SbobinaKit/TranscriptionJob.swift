@@ -10,13 +10,17 @@ public struct TranscriptionJob: Identifiable, Equatable, Sendable {
         case uploading(Double)
         /// Caricamento finito, Deepgram sta elaborando.
         case transcribing
+        /// Whisper locale: il modello sta entrando in memoria.
+        case loadingModel
+        /// Whisper locale: frazione dell'audio già trascritta, tra 0 e 1.
+        case recognizing(Double)
         /// File di testo salvato.
         case done(URL)
         case failed(String)
 
         public var isActive: Bool {
             switch self {
-            case .preparing, .uploading, .transcribing: true
+            case .preparing, .uploading, .transcribing, .loadingModel, .recognizing: true
             case .queued, .done, .failed: false
             }
         }

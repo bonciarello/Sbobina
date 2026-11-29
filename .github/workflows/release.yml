@@ -1,0 +1,156 @@
+# Pubblica una versione di Sbobina tra le release di GitHub.
+#
+# Si avvia in due modi:
+#   - con un tag:   git tag v1.1.0 && git push origin v1.1.0
+#   - a mano:       Actions › Release › Run workflow, indicando la versione (es. 1.1.0).
+#                   Il tag viene creato sul commit scelto.
+#
+# Le note della release elencano le modifiche dall'ultima versione (commit e pull request).
+#
+# Firma e notarizzazione sono facoltative. Senza segreti l'app è firmata ad hoc e macOS
+# chiede di autorizzarla al primo avvio. Con questi segreti del repository viene firmata
+# con il certificato Developer ID e notarizzata da Apple:
+#   MACOS_CERTIFICATE           certificato "Developer ID Application" esportato in .p12, in base64
+#   MACOS_CERTIFICATE_PASSWORD  password del .p12
+#   APPLE_ID                    Apple ID dell'account sviluppatore      (per la notarizzazione)
+#   APPLE_TEAM_ID               Team ID, 10 caratteri                   (per la notarizzazione)
+#   APPLE_APP_PASSWORD          password per app generata su appleid.apple.com (per la notarizzazione)
+
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versione da pubblicare, senza la v (es. 1.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versione
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            version="${INPUT_VERSION#v}"
+          else
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Versione non valida: '$version'. Usa il formato 1.2.3."
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "::error::Il tag v$version esiste già."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=v$version" >> "$GITHUB_ENV"
+
+      - name: Strumenti
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Test
+        run: swift test
+
+      - name: Certificato Developer ID
+        if: env.MACOS_CERTIFICATE != ''
+        run: |
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          keychain_password="$(uuidgen)"
+          certificate="$RUNNER_TEMP/certificate.p12"
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$certificate"
+
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain" >/dev/null
+          # Il nuovo portachiavi va in testa alla lista di ricerca, senza togliere gli altri.
+          existing=()
+          while IFS= read -r line; do existing+=("$line"); done < <(security list-keychains -d user | tr -d '" ' | sed '/^$/d')
+          security list-keychains -d user -s "$keychain" "${existing[@]}"
+          rm "$certificate"
+
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ { print $2; exit }')"
+          if [ -z "$identity" ]; then
+            echo "::error::Nel certificato non c'è un'identità Developer ID Application."
+            exit 1
+          fi
+          echo "CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "CODESIGN_HARDENED=1" >> "$GITHUB_ENV"
+
+      - name: Compilazione
+        env:
+          APP_VERSION: ${{ env.VERSION }}
+          APP_BUILD: ${{ github.run_number }}
+        run: make dist
+
+      - name: Notarizzazione
+        if: env.CODESIGN_HARDENED == '1' && env.APPLE_ID != '' && env.APPLE_TEAM_ID != '' && env.APPLE_APP_PASSWORD != ''
+        run: |
+          xcrun notarytool submit build/Sbobina.zip \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" \
+            --wait --timeout 20m
+          xcrun stapler staple build/Sbobina.app
+          # Lo zip va rifatto: ora l'app contiene il ticket di notarizzazione.
+          rm build/Sbobina.zip
+          ditto -c -k --keepParent build/Sbobina.app build/Sbobina.zip
+          echo "NOTARIZED=1" >> "$GITHUB_ENV"
+
+      - name: Pacchetto
+        run: |
+          archive="Sbobina-$VERSION.zip"
+          mv build/Sbobina.zip "build/$archive"
+          (cd build && shasum -a 256 "$archive" > "$archive.sha256")
+          echo "ARCHIVE=build/$archive" >> "$GITHUB_ENV"
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "## Installazione"
+            echo
+            echo "1. Scarica \`$(basename "$ARCHIVE")\` qui sotto e aprilo: compare \`Sbobina.app\`."
+            echo "2. Trascinala in **Applicazioni** e aprila."
+            if [ "${NOTARIZED:-0}" != "1" ]; then
+              echo "3. Questa build non è notarizzata da Apple, quindi al primo avvio macOS la blocca."
+              echo "   Vai in *Impostazioni di Sistema › Privacy e sicurezza* e premi **Apri comunque**,"
+              echo "   oppure da Terminale: \`xattr -dr com.apple.quarantine /Applications/Sbobina.app\`."
+            fi
+            echo
+            echo "Richiede un Mac con Apple Silicon e macOS 15 o successivo. Per trascrivere sul Mac"
+            echo "con Whisper, scegli *Whisper locale* nelle impostazioni e scarica il modello."
+            echo
+          } > "$RUNNER_TEMP/notes.md"
+
+          gh release create "$TAG" "$ARCHIVE" "$ARCHIVE.sha256" \
+            --title "Sbobina $VERSION" \
+            --target "$GITHUB_SHA" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --generate-notes

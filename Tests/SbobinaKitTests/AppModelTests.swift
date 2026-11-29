@@ -12,8 +12,20 @@ struct AppModelTests {
         let loginItem: FakeLoginItem
         let defaults: UserDefaults
         let root: URL
+        let whisper: FakeWhisper
 
         var transcripts: URL { root.appending(path: "Trascrizioni") }
+        var models: WhisperModelStore { WhisperModelStore(directory: root.appending(path: "Modelli")) }
+
+        /// Crea un finto modello installato: un file della dimensione giusta, senza contenuto.
+        func installFakeModel(_ model: WhisperModel) throws {
+            try FileManager.default.createDirectory(at: models.directory, withIntermediateDirectories: true)
+            let file = models.url(for: model)
+            FileManager.default.createFile(atPath: file.path, contents: nil)
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.truncate(atOffset: UInt64(model.byteCount))
+            try handle.close()
+        }
 
         func audio(named name: String = "voce.wav") throws -> URL {
             let url = root.appending(path: name)
@@ -24,7 +36,9 @@ struct AppModelTests {
 
     private func makeEnvironment(
         apiKey: String? = "chiave-di-prova-1234",
-        handler: @escaping StubProtocol.Handler = { _ in (200, Fixtures.listen(transcript: "Testo di prova.")) }
+        whisper: FakeWhisper = FakeWhisper(),
+        handler: @escaping StubProtocol.Handler = { _ in (200, Fixtures.listen(transcript: "Testo di prova.")) },
+        downloadModel: AppModel.ModelDownloading? = nil
     ) throws -> Environment {
         let root = try Fixtures.temporaryDirectory()
         let server = StubProtocol.server(handler)
@@ -36,9 +50,14 @@ struct AppModelTests {
             store: TranscriptStore(directory: root.appending(path: "Trascrizioni")),
             defaults: defaults,
             loginItem: loginItem,
-            makeClient: { DeepgramClient(apiKey: $0, baseURL: server.baseURL, session: server.session) }
+            makeClient: { DeepgramClient(apiKey: $0, baseURL: server.baseURL, session: server.session) },
+            models: WhisperModelStore(directory: root.appending(path: "Modelli")),
+            whisper: whisper,
+            downloadModel: downloadModel ?? { _, _, _ in }
         )
-        return Environment(model: model, secrets: secrets, loginItem: loginItem, defaults: defaults, root: root)
+        return Environment(
+            model: model, secrets: secrets, loginItem: loginItem, defaults: defaults, root: root, whisper: whisper
+        )
     }
 
     /// Aspetta che la condizione diventi vera, al massimo per qualche secondo.
@@ -215,14 +234,21 @@ struct AppModelTests {
 
         env.model.setLanguage(.it)
 
-        let relaunched = AppModel(
+        let relaunched = relaunch(env)
+        #expect(relaunched.language == .it)
+    }
+
+    private func relaunch(_ env: Environment) -> AppModel {
+        AppModel(
             secrets: env.secrets,
             store: TranscriptStore(directory: env.transcripts),
             defaults: env.defaults,
             loginItem: env.loginItem,
-            makeClient: { DeepgramClient(apiKey: $0) }
+            makeClient: { DeepgramClient(apiKey: $0) },
+            models: env.models,
+            whisper: env.whisper,
+            downloadModel: { _, _, _ in }
         )
-        #expect(relaunched.language == .it)
     }
 
     @Test("L'interruttore di avvio al login riflette lo stato reale")
@@ -250,5 +276,228 @@ struct AppModelTests {
 
         defaults.set("https://altrove.example.com", forKey: "apiBaseURL")
         #expect(AppModel.apiBaseURL(from: defaults) == DeepgramClient.productionURL)
+    }
+
+    // MARK: Whisper locale
+
+    @Test("Motore e qualità scelti restano al prossimo avvio")
+    func engineChoicePersists() throws {
+        let env = try makeEnvironment()
+        defer { try? FileManager.default.removeItem(at: env.root) }
+        #expect(env.model.engine == .deepgram)
+        #expect(env.model.whisperModel == .recommended)
+
+        env.model.setEngine(.whisper)
+        env.model.setWhisperModel(.rapida)
+
+        let relaunched = relaunch(env)
+        #expect(relaunched.engine == .whisper)
+        #expect(relaunched.whisperModel == .rapida)
+    }
+
+    @Test("Con Whisper la chiave Deepgram non serve, ma serve il modello")
+    func whisperNeedsModelNotKey() throws {
+        let env = try makeEnvironment(apiKey: nil)
+        defer { try? FileManager.default.removeItem(at: env.root) }
+
+        env.model.setEngine(.whisper)
+        #expect(!env.model.isReady)
+        env.model.enqueue([try env.audio()])
+        #expect(env.model.jobs.first?.state == .failed("Scarica il modello Whisper nelle Impostazioni."))
+
+        try env.installFakeModel(.accurata)
+        env.model.refreshOnOpen()
+        #expect(env.model.isReady)
+    }
+
+    @Test("Con Whisper il file viene trascritto sul Mac, senza chiamare Deepgram")
+    func transcribesLocally() async throws {
+        let env = try makeEnvironment(apiKey: nil, whisper: FakeWhisper(text: "Testo locale.")) { request in
+            Issue.record("Nessuna chiamata di rete attesa: \(request.url?.absoluteString ?? "")")
+            return (500, "{}")
+        }
+        defer { try? FileManager.default.removeItem(at: env.root) }
+        try env.installFakeModel(.bilanciata)
+        env.model.refreshOnOpen()
+        env.model.setEngine(.whisper)
+        env.model.setWhisperModel(.bilanciata)
+        var finished: [TranscriptionJob] = []
+        env.model.onJobFinished = { finished.append($0) }
+
+        env.model.enqueue([try env.audio(named: "Lezione.wav")])
+        try await wait("il file viene trascritto") { env.model.jobs.first?.state.isFinished == true }
+
+        let expected = env.transcripts.appending(path: "Lezione.txt")
+        #expect(env.model.jobs.first?.state == .done(expected))
+        #expect(try String(contentsOf: expected, encoding: .utf8) == "Testo locale.\n")
+        #expect(finished.map(\.name) == ["Lezione.wav"])
+        #expect(env.whisper.requests.map(\.lastPathComponent) == [WhisperModel.bilanciata.fileName])
+        try await wait("il modello esce dalla memoria a coda vuota") { env.whisper.unloadCount > 0 }
+    }
+
+    @Test("L'avanzamento di Whisper arriva alla riga del file e all'icona")
+    func reportsLocalProgress() async throws {
+        let whisper = FakeWhisper(pausesAt: 0.5)
+        let env = try makeEnvironment(whisper: whisper)
+        defer { try? FileManager.default.removeItem(at: env.root) }
+        try env.installFakeModel(.accurata)
+        env.model.refreshOnOpen()
+        env.model.setEngine(.whisper)
+
+        env.model.enqueue([try env.audio()])
+        try await wait("la trascrizione è a metà") { env.model.jobs.first?.state == .recognizing(0.5) }
+        #expect(env.model.activity == .progress(0.5))
+
+        // Annullare toglie il file dall'elenco, come con Deepgram.
+        env.model.remove(try #require(env.model.jobs.first?.id))
+        try await wait("il file sparisce") { env.model.jobs.isEmpty }
+        #expect(env.model.activity == .idle)
+    }
+
+    @Test("Un errore di Whisper finisce nella riga del file")
+    func surfacesLocalErrors() async throws {
+        let env = try makeEnvironment(whisper: FakeWhisper(error: MediaError.unsupportedLocally))
+        defer { try? FileManager.default.removeItem(at: env.root) }
+        try env.installFakeModel(.accurata)
+        env.model.refreshOnOpen()
+        env.model.setEngine(.whisper)
+
+        env.model.enqueue([try env.audio()])
+        try await wait("il file fallisce") { env.model.jobs.first?.state.isFinished == true }
+
+        #expect(env.model.jobs.first?.state == .failed(MediaError.unsupportedLocally.localizedDescription))
+    }
+
+    @Test("Scaricare un modello mostra l'avanzamento e poi lo rende disponibile")
+    func downloadsModel() async throws {
+        let gate = Gate()
+        let env = try makeEnvironment(downloadModel: { model, store, onPhase in
+            onPhase(.downloading(0.25))
+            await gate.wait()
+            onPhase(.verifying)
+            try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: store.url(for: model).path, contents: nil)
+            let handle = try FileHandle(forWritingTo: store.url(for: model))
+            try handle.truncate(atOffset: UInt64(model.byteCount))
+            try handle.close()
+        })
+        defer { try? FileManager.default.removeItem(at: env.root) }
+        env.model.setEngine(.whisper)
+        env.model.setWhisperModel(.rapida)
+
+        env.model.downloadWhisperModel()
+        try await wait("il download avanza") {
+            env.model.modelDownload == .init(model: .rapida, phase: .downloading(0.25))
+        }
+        #expect(!env.model.isReady)
+
+        await gate.open()
+        try await wait("il download finisce") { env.model.modelDownload == nil }
+        #expect(env.model.installedModels == [.rapida])
+        #expect(env.model.isReady)
+        #expect(env.model.modelIssue == nil)
+    }
+
+    @Test("Un download fallito lascia un messaggio, uno annullato no")
+    func downloadFailures() async throws {
+        let env = try makeEnvironment(downloadModel: { _, _, _ in
+            throw ModelDownloadError.corrupted
+        })
+        defer { try? FileManager.default.removeItem(at: env.root) }
+        env.model.setEngine(.whisper)
+
+        env.model.downloadWhisperModel()
+        try await wait("il download fallisce") { env.model.modelDownload == nil }
+        #expect(env.model.modelIssue == ModelDownloadError.corrupted.localizedDescription)
+
+        let cancelled = try makeEnvironment(downloadModel: { _, _, _ in
+            try await Task.sleep(for: .seconds(30))
+        })
+        defer { try? FileManager.default.removeItem(at: cancelled.root) }
+        cancelled.model.setEngine(.whisper)
+        cancelled.model.downloadWhisperModel()
+        #expect(cancelled.model.modelDownload != nil)
+        cancelled.model.cancelModelDownload()
+        try await wait("il download si ferma") { cancelled.model.modelDownload == nil }
+        #expect(cancelled.model.modelIssue == nil)
+        #expect(cancelled.model.installedModels.isEmpty)
+    }
+
+    @Test("Eliminare i modelli libera il disco")
+    func deletesModels() throws {
+        let env = try makeEnvironment()
+        defer { try? FileManager.default.removeItem(at: env.root) }
+        try env.installFakeModel(.rapida)
+        try env.installFakeModel(.massima)
+        env.model.refreshOnOpen()
+        env.model.setWhisperModel(.rapida)
+        #expect(env.model.otherModelsSize == WhisperModel.massima.byteCount)
+
+        env.model.deleteOtherModels()
+        #expect(env.model.installedModels == [.rapida])
+        #expect(env.model.otherModelsSize == 0)
+
+        env.model.deleteWhisperModel()
+        #expect(env.model.installedModels.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: env.models.url(for: .rapida).path))
+    }
+}
+
+/// Finto Whisper: restituisce un testo fisso, opzionalmente fermandosi a metà.
+final class FakeWhisper: LocalTranscriber, @unchecked Sendable {
+    private let lock = NSLock()
+    private let text: String
+    private let error: (any Error)?
+    private let pausesAt: Double?
+    private var _requests: [URL] = []
+    private var _unloadCount = 0
+
+    init(text: String = "Testo di prova.", error: (any Error)? = nil, pausesAt: Double? = nil) {
+        self.text = text
+        self.error = error
+        self.pausesAt = pausesAt
+    }
+
+    var requests: [URL] { lock.withLock { _requests } }
+    var unloadCount: Int { lock.withLock { _unloadCount } }
+
+    func transcribe(
+        fileURL: URL,
+        modelURL: URL,
+        language: TranscriptionLanguage,
+        onPhase: @escaping @Sendable (LocalTranscriptionPhase) -> Void
+    ) async throws -> Transcript {
+        lock.withLock { _requests.append(modelURL) }
+        onPhase(.decoding)
+        onPhase(.loadingModel)
+        if let error { throw error }
+        if let pausesAt {
+            onPhase(.transcribing(pausesAt))
+            // Resta qui finché il test non annulla.
+            try await Task.sleep(for: .seconds(30))
+        }
+        onPhase(.transcribing(1))
+        return Transcript(text: text)
+    }
+
+    func unload() {
+        lock.withLock { _unloadCount += 1 }
+    }
+}
+
+/// Fa aspettare un download finto finché il test non lo sblocca.
+actor Gate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters.removeAll()
     }
 }

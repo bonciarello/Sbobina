@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showSettingsOnFirstRun() {
         let key = "didShowWelcome"
         let defaults = UserDefaults.standard
-        guard !defaults.bool(forKey: key), !model.hasAPIKey else { return }
+        guard !defaults.bool(forKey: key), !model.isReady else { return }
 
         defaults.set(true, forKey: key)
         model.screen = .settings
