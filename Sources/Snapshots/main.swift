@@ -1,0 +1,133 @@
+// Genera le immagini del README disegnando le viste reali dell'app con dati di esempio.
+// Uso: swift run Snapshots [cartella di destinazione]
+
+import AppKit
+import SbobinaKit
+import SwiftUI
+
+let outputDirectory = URL(
+    fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "docs/screenshots",
+    isDirectory: true
+)
+try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+
+let app = NSApplication.shared
+app.setActivationPolicy(.prohibited)
+
+// MARK: Stati di esempio
+
+@MainActor
+func makeModel(hasKey: Bool = true) -> AppModel {
+    AppModel(
+        secrets: InMemorySecretStore(hasKey ? "esempio-di-chiave-3f9a" : nil),
+        store: TranscriptStore(directory: URL(fileURLWithPath: "/tmp/Trascrizioni")),
+        defaults: UserDefaults(suiteName: "sbobina.snapshots.\(UUID().uuidString)")!,
+        loginItem: FakeLoginItem(isEnabled: true),
+        makeClient: { DeepgramClient(apiKey: $0) }
+    )
+}
+
+func source(_ name: String) -> URL {
+    URL(fileURLWithPath: "/Users/esempio/Downloads/\(name)")
+}
+
+func saved(_ name: String) -> URL {
+    URL(fileURLWithPath: "/Users/esempio/Documents/Trascrizioni/\(name)")
+}
+
+let balance = Balance(amount: 187.42, units: "usd")
+
+let scenes: [(name: String, model: AppModel)] = [
+    ("principale", {
+        let model = makeModel()
+        model.applyPreviewState(balance: balance)
+        return model
+    }()),
+    ("in-corso", {
+        let model = makeModel()
+        model.applyPreviewState(
+            jobs: [
+                TranscriptionJob(source: source("Riunione di progetto.m4a"), state: .queued),
+                TranscriptionJob(source: source("Lezione 12 - Diritto privato.mp4"), state: .uploading(0.62)),
+                TranscriptionJob(source: source("Intervista Marta.mp3"), state: .done(saved("Intervista Marta.txt"))),
+            ],
+            balance: balance
+        )
+        return model
+    }()),
+    ("completata", {
+        let model = makeModel()
+        model.applyPreviewState(
+            jobs: [
+                TranscriptionJob(source: source("Lezione 12 - Diritto privato.mp4"), state: .done(saved("Lezione 12 - Diritto privato.txt"))),
+                TranscriptionJob(source: source("Appunti.pdf"), state: .failed("Formato non supportato.")),
+                TranscriptionJob(source: source("Intervista Marta.mp3"), state: .done(saved("Intervista Marta.txt"))),
+            ],
+            balance: Balance(amount: 187.13, units: "usd")
+        )
+        return model
+    }()),
+    ("primo-avvio", makeModel(hasKey: false)),
+    ("impostazioni", {
+        let model = makeModel()
+        model.applyPreviewState(balance: balance, keyCheck: .valid, screen: .settings)
+        return model
+    }()),
+]
+
+// MARK: Disegno
+
+@MainActor
+func render(_ model: AppModel, appearance name: NSAppearance.Name) throws -> Data {
+    let appearance = NSAppearance(named: name)!
+    let content = PopoverView(model: model)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .clipShape(.rect(cornerRadius: 12, style: .continuous))
+
+    let host = NSHostingView(rootView: content)
+    host.appearance = appearance
+    let size = host.fittingSize
+
+    // La vista deve stare in una finestra perché i controlli AppKit vengano disegnati.
+    let window = NSWindow(
+        contentRect: NSRect(origin: .zero, size: size),
+        styleMask: .borderless,
+        backing: .buffered,
+        defer: false
+    )
+    window.appearance = appearance
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+
+    let scale = 2
+    guard let bitmap = NSBitmapImageRep(
+        bitmapDataPlanes: nil,
+        pixelsWide: Int(size.width) * scale,
+        pixelsHigh: Int(size.height) * scale,
+        bitsPerSample: 8,
+        samplesPerPixel: 4,
+        hasAlpha: true,
+        isPlanar: false,
+        colorSpaceName: .deviceRGB,
+        bytesPerRow: 0,
+        bitsPerPixel: 0
+    ) else { throw CocoaError(.fileWriteUnknown) }
+    bitmap.size = size
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+
+    guard let png = bitmap.representation(using: .png, properties: [:]) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    return png
+}
+
+for scene in scenes {
+    for (suffix, appearance) in [("chiaro", NSAppearance.Name.aqua), ("scuro", .darkAqua)] {
+        let file = outputDirectory.appending(path: "\(scene.name)-\(suffix).png")
+        try render(scene.model, appearance: appearance).write(to: file)
+        print(file.path)
+    }
+}

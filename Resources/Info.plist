@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Sbobina</string>
+	<key>CFBundleDisplayName</key>
+	<string>Sbobina</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.bonciarello.Sbobina</string>
+	<key>CFBundleExecutable</key>
+	<string>Sbobina</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>it</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+
+	<!-- Solo barra dei menu: niente icona nel Dock, una sola istanza. -->
+	<key>LSUIElement</key>
+	<true/>
+	<key>LSMultipleInstancesProhibited</key>
+	<true/>
+
+	<!-- "Apri con" e trascinamento di audio e video sull'icona dell'app nel Finder. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Audio o video</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.audio</string>
+				<string>public.movie</string>
+			</array>
+		</dict>
+	</array>
+
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Sbobina salva le trascrizioni nella cartella Trascrizioni dentro Documenti.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Sbobina legge l'audio o il video che hai scelto per trascriverlo.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Sbobina legge l'audio o il video che hai scelto per trascriverlo.</string>
+
+	<!-- Serve solo allo sviluppo con il finto server locale (scripts/mock-deepgram.py). -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+
+	<key>NSHumanReadableCopyright</key>
+	<string>Licenza MIT</string>
+</dict>
+</plist>
