@@ -41,7 +41,19 @@ public struct ProviderBalance: Equatable, Sendable {
     }
 }
 
-/// Chiamate HTTP ai quattro servizi: rilettura di un pezzo di testo e controllo della chiave.
+/// Modello installato in Ollama.
+public struct OllamaModel: Equatable, Hashable, Sendable {
+    public let name: String
+    /// Per esempio "8.0B". Manca nei server che non lo dicono.
+    public let parameterSize: String?
+
+    public init(name: String, parameterSize: String? = nil) {
+        self.name = name
+        self.parameterSize = parameterSize
+    }
+}
+
+/// Chiamate HTTP ai servizi: rilettura di un pezzo di testo e controllo della chiave.
 public struct RevisionClient: Sendable {
     public let provider: RevisionProvider
     private let apiKey: String
@@ -51,6 +63,11 @@ public struct RevisionClient: Sendable {
 
     /// Abbastanza per qualche migliaio di parole rilette, ragionamento del modello compreso.
     static let maxOutputTokens = 16_000
+    /// Memoria di contesto chiesta a Ollama: istruzioni, un pezzo da 6.000 caratteri e la sua
+    /// versione rivista ci stanno con margine. Il valore predefinito di Ollama può essere più basso
+    /// e taglierebbe il testo senza avvisare.
+    static let ollamaContextTokens = 8_192
+    static let ollamaOutputTokens = 6_000
 
     public init(
         provider: RevisionProvider,
@@ -135,10 +152,29 @@ public struct RevisionClient: Sendable {
                 "max_tokens": Self.maxOutputTokens,
                 "stream": false,
             ]
+
+        case .ollama:
+            request = URLRequest(url: baseURL.appending(path: "api/chat"))
+            body = [
+                "model": model,
+                "messages": [
+                    ["role": "system", "content": style.instructions],
+                    ["role": "user", "content": userMessage],
+                ],
+                "stream": false,
+                // Il ragionamento allunga molto i tempi su un Mac e qui non serve.
+                "think": false,
+                "options": [
+                    "num_ctx": Self.ollamaContextTokens,
+                    "num_predict": Self.ollamaOutputTokens,
+                    "temperature": 0.3,
+                ],
+            ]
         }
 
         request.httpMethod = "POST"
-        request.timeoutInterval = 5 * 60
+        // Un modello locale deve prima caricarsi in memoria e poi scrive più piano dei servizi online.
+        request.timeoutInterval = provider.isLocal ? 15 * 60 : 5 * 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
@@ -213,6 +249,11 @@ public struct RevisionClient: Sendable {
             default: break
             }
             text = (choice["message"] as? [String: Any])?["content"] as? String ?? ""
+
+        case .ollama:
+            if json["done_reason"] as? String == "length" { throw RevisionError.truncated }
+            let content = (json["message"] as? [String: Any])?["content"] as? String ?? ""
+            text = Self.removingThinking(content)
         }
 
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -220,11 +261,17 @@ public struct RevisionClient: Sendable {
         return trimmed
     }
 
-    /// Traduce le risposte d'errore dei quattro servizi in pochi casi comuni.
+    /// Alcuni modelli locali scrivono il ragionamento nel testo, tra `<think>` e `</think>`.
+    static func removingThinking(_ text: String) -> String {
+        text.replacing(/<think>[\s\S]*?<\/think>/, with: "")
+    }
+
+    /// Traduce le risposte d'errore dei servizi in pochi casi comuni.
     static func error(status: Int, body: Data) -> RevisionError {
         let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
         let detail = json?["error"] as? [String: Any]
-        let message = (detail?["message"] as? String) ?? (json?["message"] as? String)
+        // Ollama manda l'errore come semplice testo: {"error": "model 'x' not found"}.
+        let message = (detail?["message"] as? String) ?? (json?["message"] as? String) ?? (json?["error"] as? String)
         let code = [detail?["code"] as? String, detail?["type"] as? String, detail?["status"] as? String]
             .compactMap { $0?.lowercased() }
         let lowered = message?.lowercased() ?? ""
@@ -257,7 +304,8 @@ public struct RevisionClient: Sendable {
 
     // MARK: Controllo della chiave
 
-    /// Controlla la chiave chiedendo l'elenco dei modelli: è gratuito con tutti e quattro i servizi.
+    /// Controlla la chiave chiedendo l'elenco dei modelli: è gratuito con tutti i servizi.
+    /// Con Ollama controlla solo che risponda.
     public func verifyKey() async throws {
         var request: URLRequest
         switch provider {
@@ -274,11 +322,41 @@ public struct RevisionClient: Sendable {
         case .deepSeek:
             request = URLRequest(url: baseURL.appending(path: "models"))
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        case .ollama:
+            _ = try await ollamaModels()
+            return
         }
         request.timeoutInterval = 30
 
         let (data, status) = try await send(request)
         guard (200..<300).contains(status) else { throw Self.error(status: status, body: data) }
+    }
+
+    // MARK: Modelli di Ollama
+
+    /// Modelli scaricati in Ollama (`GET /api/tags`), in ordine alfabetico.
+    public func ollamaModels() async throws -> [OllamaModel] {
+        var request = URLRequest(url: baseURL.appending(path: "api/tags"))
+        request.timeoutInterval = 10
+        let (data, status) = try await send(request)
+        guard (200..<300).contains(status) else { throw Self.error(status: status, body: data) }
+        return try Self.ollamaModels(from: data)
+    }
+
+    static func ollamaModels(from data: Data) throws -> [OllamaModel] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let models = json["models"] as? [[String: Any]]
+        else { throw RevisionError.unexpectedResponse }
+        return models
+            .compactMap { model -> OllamaModel? in
+                guard let name = (model["name"] ?? model["model"]) as? String, !name.isEmpty else { return nil }
+                // Modelli che servono solo a calcolare vettori: non sanno scrivere.
+                let capabilities = model["capabilities"] as? [String]
+                if let capabilities, !capabilities.contains("completion") { return nil }
+                let size = (model["details"] as? [String: Any])?["parameter_size"] as? String
+                return OllamaModel(name: name, parameterSize: size.flatMap { $0.isEmpty ? nil : $0 })
+            }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     // MARK: Saldo
@@ -320,7 +398,11 @@ public struct RevisionClient: Sendable {
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch let error as URLError {
-            throw RevisionError.network(error.code == .timedOut ? "tempo scaduto" : "rete non disponibile")
+            if error.code == .timedOut { throw RevisionError.network("tempo scaduto") }
+            if provider.isLocal, [.cannotConnectToHost, .cannotFindHost].contains(error.code) {
+                throw RevisionError.network("Ollama non risponde, è aperto?")
+            }
+            throw RevisionError.network("rete non disponibile")
         }
     }
 }

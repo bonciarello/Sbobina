@@ -2,11 +2,13 @@ import Foundation
 import Observation
 
 /// Impostazioni della revisione del testo: interruttore, stile, servizi con chiave, modello e ordine.
-/// Le chiavi stanno nel Portachiavi, il resto nelle preferenze.
+/// Le chiavi stanno nel Portachiavi, il resto nelle preferenze. Ollama non ha chiave: si accende,
+/// si indica dove risponde e si sceglie uno dei modelli installati.
 @MainActor
 @Observable
 public final class RevisionSettings {
-    public typealias MakeClient = @Sendable (RevisionProvider, _ apiKey: String, _ model: String) -> RevisionClient
+    /// `address` è l'indirizzo scelto dall'utente (solo per Ollama), altrimenti `nil`.
+    public typealias MakeClient = @Sendable (RevisionProvider, _ apiKey: String, _ model: String, _ address: URL?) -> RevisionClient
 
     public enum KeyCheck: Equatable, Sendable {
         case idle, checking, valid
@@ -18,6 +20,20 @@ public final class RevisionSettings {
     /// Tutti i servizi, nell'ordine in cui vanno provati.
     public private(set) var order: [RevisionProvider]
     public private(set) var keyChecks: [RevisionProvider: KeyCheck] = [:]
+
+    public enum OllamaStatus: Equatable, Sendable {
+        case idle, loading
+        case ready([OllamaModel])
+        case failed(String)
+    }
+
+    /// Ollama in uso per la revisione.
+    public private(set) var isOllamaEnabled: Bool
+    /// Dove risponde Ollama. Di solito sullo stesso Mac.
+    public private(set) var ollamaURL: URL
+    /// Modelli installati, letti dall'ultimo controllo.
+    public private(set) var ollamaStatus: OllamaStatus = .idle
+    @ObservationIgnored private var ollamaTask: Task<Void, Never>?
 
     public enum BalanceState: Equatable, Sendable {
         case loading
@@ -44,6 +60,8 @@ public final class RevisionSettings {
     private static let styleKey = "revisionStyle"
     private static let orderKey = "revisionOrder"
     private static let modelsKey = "revisionModels"
+    private static let ollamaEnabledKey = "revisionOllamaEnabled"
+    private static let ollamaURLKey = "revisionOllamaURL"
 
     public init(
         defaults: UserDefaults,
@@ -63,7 +81,10 @@ public final class RevisionSettings {
         models = Dictionary(uniqueKeysWithValues: savedModels.compactMap { key, value in
             RevisionProvider(rawValue: key).map { ($0, value) }
         })
-        for provider in RevisionProvider.allCases {
+        isOllamaEnabled = defaults.bool(forKey: Self.ollamaEnabledKey)
+        ollamaURL = defaults.string(forKey: Self.ollamaURLKey).flatMap(Self.ollamaURL(from:))
+            ?? RevisionProvider.ollama.productionURL
+        for provider in RevisionProvider.allCases where !provider.isLocal {
             if let key = secrets(provider).read(), !key.isEmpty { keys[provider] = key }
         }
     }
@@ -75,7 +96,7 @@ public final class RevisionSettings {
         return RevisionSettings(
             defaults: defaults,
             secrets: { KeychainStore(service: service, account: $0.keychainAccount) },
-            makeClient: { RevisionClient(provider: $0, apiKey: $1, model: $2, baseURL: baseURL) }
+            makeClient: { RevisionClient(provider: $0, apiKey: $1, model: $2, baseURL: $3 ?? baseURL) }
         )
     }
 
@@ -86,6 +107,19 @@ public final class RevisionSettings {
               let url = URL(string: raw),
               let host = url.host(),
               ["localhost", "127.0.0.1"].contains(host)
+        else { return nil }
+        return url
+    }
+
+    /// Accetta anche indirizzi scritti in breve: `localhost:11434`, `192.168.1.20:11434`.
+    static func ollamaURL(from raw: String) -> URL? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        if !text.contains("://") { text = "http://" + text }
+        while text.hasSuffix("/") { text.removeLast() }
+        guard let url = URL(string: text),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.host()?.isEmpty == false
         else { return nil }
         return url
     }
@@ -101,6 +135,11 @@ public final class RevisionSettings {
 
     public func hasKey(_ provider: RevisionProvider) -> Bool { keys[provider] != nil }
 
+    /// Pronto a rileggere: con una chiave, oppure Ollama acceso con un modello scelto.
+    public func isReady(_ provider: RevisionProvider) -> Bool {
+        provider.isLocal ? isOllamaEnabled && !model(for: provider).isEmpty : hasKey(provider)
+    }
+
     public func keyHint(_ provider: RevisionProvider) -> String? {
         keys[provider].map { String($0.suffix(4)) }
     }
@@ -109,21 +148,28 @@ public final class RevisionSettings {
         models[provider] ?? provider.defaultModel
     }
 
-    /// Servizi con una chiave, nell'ordine scelto.
-    public var activeProviders: [RevisionProvider] { order.filter(hasKey) }
+    /// Servizi pronti, nell'ordine scelto.
+    public var activeProviders: [RevisionProvider] { order.filter(isReady) }
 
-    /// Revisione accesa ma senza nessuna chiave: va segnalato.
-    public var isMissingKeys: Bool { isEnabled && activeProviders.isEmpty }
+    /// Revisione accesa ma senza nessun servizio pronto: va segnalato.
+    public var isMissingProviders: Bool { isEnabled && activeProviders.isEmpty }
 
     /// Il necessario per rileggere un testo adesso, o `nil` se la revisione è spenta o senza chiavi.
     public func makeReviser() -> TextReviser? {
         guard isEnabled else { return nil }
         let steps = activeProviders.compactMap { provider -> RevisionStep? in
-            guard let key = keys[provider] else { return nil }
-            let client = makeClient(provider, key, model(for: provider))
+            guard let client = client(for: provider) else { return nil }
             return RevisionStep(provider: provider) { try await client.revise($0, style: $1) }
         }
         return steps.isEmpty ? nil : TextReviser(steps: steps, style: style)
+    }
+
+    private func client(for provider: RevisionProvider) -> RevisionClient? {
+        if provider.isLocal {
+            return makeClient(provider, "", model(for: provider), ollamaURL)
+        }
+        guard let key = keys[provider] else { return nil }
+        return makeClient(provider, key, model(for: provider), nil)
     }
 
     // MARK: Saldo
@@ -139,14 +185,13 @@ public final class RevisionSettings {
     }
 
     private func loadBalance(for provider: RevisionProvider) {
-        guard let key = keys[provider] else { return }
+        guard let client = client(for: provider) else { return }
         balanceTasks[provider]?.cancel()
         if case .value? = balances[provider] {
             // Il valore vecchio resta visibile finché arriva quello nuovo.
         } else {
             balances[provider] = .loading
         }
-        let client = makeClient(provider, key, model(for: provider))
         balanceTasks[provider] = Task { [weak self] in
             let state: BalanceState
             do {
@@ -217,10 +262,9 @@ public final class RevisionSettings {
 
     /// Controllo gratuito: chiede al servizio l'elenco dei modelli.
     public func verifyKey(for provider: RevisionProvider) {
-        guard let key = keys[provider] else { return }
+        guard !provider.isLocal, let client = client(for: provider) else { return }
         checkTasks[provider]?.cancel()
         keyChecks[provider] = .checking
-        let client = makeClient(provider, key, model(for: provider))
         checkTasks[provider] = Task { [weak self] in
             let result: KeyCheck
             do {
@@ -239,6 +283,58 @@ public final class RevisionSettings {
         }
     }
 
+    // MARK: Ollama
+
+    public func setOllamaEnabled(_ enabled: Bool) {
+        isOllamaEnabled = enabled
+        defaults.set(enabled, forKey: Self.ollamaEnabledKey)
+        if enabled { refreshOllamaModels() }
+    }
+
+    /// Salva l'indirizzo di Ollama. Vuoto torna a quello predefinito; uno non valido viene ignorato.
+    @discardableResult
+    public func setOllamaAddress(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = trimmed.isEmpty ? RevisionProvider.ollama.productionURL : Self.ollamaURL(from: trimmed)
+        guard let url else { return false }
+        ollamaURL = url
+        if url == RevisionProvider.ollama.productionURL {
+            defaults.removeObject(forKey: Self.ollamaURLKey)
+        } else {
+            defaults.set(url.absoluteString, forKey: Self.ollamaURLKey)
+        }
+        refreshOllamaModels()
+        return true
+    }
+
+    /// Chiede a Ollama i modelli installati. Se non ne è ancora scelto uno, prende il primo.
+    public func refreshOllamaModels() {
+        ollamaTask?.cancel()
+        ollamaStatus = .loading
+        let client = makeClient(.ollama, "", model(for: .ollama), ollamaURL)
+        ollamaTask = Task { [weak self] in
+            let status: OllamaStatus
+            do {
+                status = .ready(try await client.ollamaModels())
+            } catch is CancellationError {
+                return
+            } catch {
+                status = .failed(error.localizedDescription)
+            }
+            guard !Task.isCancelled, let self else { return }
+            ollamaStatus = status
+            if case .ready(let models) = status, model(for: .ollama).isEmpty, let first = models.first {
+                setModel(first.name, for: .ollama)
+            }
+        }
+    }
+
+    /// Modelli installati, se l'ultimo controllo è riuscito.
+    public var ollamaModels: [OllamaModel] {
+        if case .ready(let models) = ollamaStatus { return models }
+        return []
+    }
+
     // MARK: Anteprime
 
     /// Imposta uno stato fittizio. Serve solo ad anteprime e generazione delle immagini.
@@ -248,7 +344,10 @@ public final class RevisionSettings {
         order: [RevisionProvider]? = nil,
         keys: [RevisionProvider: String] = [:],
         keyChecks: [RevisionProvider: KeyCheck] = [:],
-        balances: [RevisionProvider: BalanceState] = [:]
+        balances: [RevisionProvider: BalanceState] = [:],
+        ollamaEnabled: Bool = false,
+        ollamaModels: [OllamaModel] = [],
+        models: [RevisionProvider: String] = [:]
     ) {
         isEnabled = enabled
         self.style = style
@@ -257,5 +356,8 @@ public final class RevisionSettings {
         self.keyChecks = keyChecks
         self.balances = balances
         balancesFetchedAt = .now
+        isOllamaEnabled = ollamaEnabled
+        ollamaStatus = ollamaModels.isEmpty ? .idle : .ready(ollamaModels)
+        self.models = models
     }
 }

@@ -58,7 +58,7 @@ struct RevisionScreen: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Servizi, in ordine di utilizzo")
-                note("Se un servizio ha finito il credito o non risponde, il testo passa al successivo. Quelli senza chiave vengono saltati.")
+                note("Se un servizio ha finito il credito o non risponde, il testo passa al successivo. Quelli senza chiave, e Ollama se è spento, vengono saltati.")
             }
 
             VStack(spacing: 0) {
@@ -83,8 +83,8 @@ struct RevisionScreen: View {
                 in: RoundedRectangle(cornerRadius: 8, style: .continuous)
             )
 
-            if settings.isMissingKeys {
-                Label("Aggiungi almeno una chiave, altrimenti il testo resta com'è.", systemImage: "exclamationmark.triangle.fill")
+            if settings.isMissingProviders {
+                Label("Aggiungi una chiave o attiva Ollama, altrimenti il testo resta com'è.", systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -108,7 +108,8 @@ struct RevisionScreen: View {
     }
 }
 
-/// Un servizio: posizione, stato della chiave, frecce per l'ordine. Un clic apre chiave e modello.
+/// Un servizio: posizione, stato della chiave, frecce per l'ordine. Un clic apre chiave e modello
+/// (per Ollama: interruttore, indirizzo e modello installato).
 private struct ProviderRow: View {
     let provider: RevisionProvider
     let position: Int
@@ -119,6 +120,7 @@ private struct ProviderRow: View {
 
     @State private var draftKey = ""
     @State private var draftModel: String
+    @State private var draftAddress: String
     @State private var showsGuide: Bool
 
     init(
@@ -136,7 +138,8 @@ private struct ProviderRow: View {
         self.isExpanded = isExpanded
         self.toggle = toggle
         _draftModel = State(initialValue: settings.model(for: provider))
-        _showsGuide = State(initialValue: isExpanded && !settings.hasKey(provider))
+        _draftAddress = State(initialValue: settings.ollamaURL.absoluteString)
+        _showsGuide = State(initialValue: isExpanded && !settings.isReady(provider))
     }
 
     var body: some View {
@@ -149,7 +152,7 @@ private struct ProviderRow: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 12)
                         Text(provider.label)
-                            .foregroundStyle(settings.hasKey(provider) ? .primary : .secondary)
+                            .foregroundStyle(settings.isReady(provider) ? .primary : .secondary)
                         Spacer(minLength: 4)
                         status
                         Image(systemName: "chevron.right")
@@ -161,7 +164,7 @@ private struct ProviderRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(provider.label), posizione \(position + 1)")
-                .accessibilityHint(isExpanded ? "Chiude chiave e modello" : "Apre chiave e modello")
+                .accessibilityHint(isExpanded ? "Chiude le impostazioni" : "Apre le impostazioni")
 
                 HStack(spacing: 0) {
                     arrow("chevron.up", "Prova prima", offset: -1, disabled: position == 0)
@@ -171,20 +174,56 @@ private struct ProviderRow: View {
             .padding(.vertical, 8)
 
             if isExpanded {
-                editor
-                    .padding(.bottom, 10)
+                Group {
+                    if provider.isLocal { ollamaEditor } else { editor }
+                }
+                .padding(.bottom, 10)
             }
         }
         .onChange(of: isExpanded) { _, open in
             if open {
                 draftModel = settings.model(for: provider)
+                draftAddress = settings.ollamaURL.absoluteString
                 // Senza chiave la guida è la prima cosa che serve.
-                showsGuide = !settings.hasKey(provider)
+                showsGuide = !settings.isReady(provider)
+                if provider.isLocal, settings.isOllamaEnabled { settings.refreshOllamaModels() }
             }
         }
     }
 
     @ViewBuilder private var status: some View {
+        if provider.isLocal {
+            ollamaStatus
+        } else {
+            keyStatusBadge
+        }
+    }
+
+    @ViewBuilder private var ollamaStatus: some View {
+        if !settings.isOllamaEnabled {
+            Text("Spento")
+                .font(.callout)
+                .foregroundStyle(.tertiary)
+        } else if settings.ollamaStatus == .loading {
+            ProgressView().controlSize(.mini)
+        } else if case .failed = settings.ollamaStatus {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .help("Ollama non risponde")
+        } else if settings.model(for: provider).isEmpty {
+            Text("Scegli un modello")
+                .font(.callout)
+                .foregroundStyle(.orange)
+        } else {
+            Text(settings.model(for: provider))
+                .font(.callout.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+
+    @ViewBuilder private var keyStatusBadge: some View {
         switch settings.keyChecks[provider] {
         case .checking:
             ProgressView().controlSize(.mini)
@@ -258,24 +297,138 @@ private struct ProviderRow: View {
             }
             .font(.callout)
 
-            DisclosureGroup(isExpanded: $showsGuide) {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(provider.guide.enumerated()), id: \.offset) { index, step in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("\(index + 1).")
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                            Text(LocalizedStringKey(step))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+            guide(title: "Come creare la chiave")
+        }
+    }
+
+    // MARK: Ollama
+
+    private var ollamaEditor: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Usa Ollama")
+                Spacer()
+                Toggle("Usa Ollama", isOn: ollamaEnabledBinding)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+            }
+            .font(.callout)
+
+            HStack(spacing: 6) {
+                Text("Indirizzo")
+                    .foregroundStyle(.secondary)
+                TextField("Indirizzo di Ollama", text: $draftAddress, prompt: Text(RevisionProvider.ollama.productionURL.absoluteString))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .font(.callout.monospaced())
+                    .onSubmit(saveAddress)
+            }
+            .font(.callout)
+
+            HStack(spacing: 6) {
+                Text("Modello")
+                    .foregroundStyle(.secondary)
+                ollamaModelPicker
+                Spacer(minLength: 0)
+                Button {
+                    saveAddress()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.borderless)
+                .disabled(settings.ollamaStatus == .loading)
+                .help("Aggiorna l'elenco dei modelli")
+                .accessibilityLabel("Aggiorna")
+            }
+            .font(.callout)
+
+            ollamaStatusLine
+            guide(title: "Come installare Ollama")
+        }
+    }
+
+    @ViewBuilder private var ollamaModelPicker: some View {
+        let models = settings.ollamaModels
+        let current = settings.model(for: provider)
+        if models.isEmpty && current.isEmpty {
+            Text("Nessuno").foregroundStyle(.tertiary)
+        } else {
+            Picker("Modello", selection: ollamaModelBinding) {
+                if !current.isEmpty, !models.contains(where: { $0.name == current }) {
+                    Text(current).tag(current)
+                }
+                ForEach(models, id: \.name) { model in
+                    Text(model.parameterSize.map { "\(model.name) · \($0)" } ?? model.name).tag(model.name)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+    }
+
+    @ViewBuilder private var ollamaStatusLine: some View {
+        Group {
+            switch settings.ollamaStatus {
+            case .loading:
+                Text("Cerco Ollama…").foregroundStyle(.secondary)
+            case .failed(let reason):
+                HStack(spacing: 4) {
+                    Text(reason.prefix(1).uppercased() + reason.dropFirst() + ".").foregroundStyle(.red)
+                    Spacer()
+                    Link("Scarica Ollama", destination: provider.keysPage)
+                }
+            case .ready(let models) where models.isEmpty:
+                Text("Nessun modello installato: segui la guida qui sotto.").foregroundStyle(.orange)
+            case .ready(let models) where !models.contains(where: { $0.name == settings.model(for: provider) }):
+                Text("Il modello scelto non è installato in Ollama.").foregroundStyle(.orange)
+            case .ready, .idle:
+                Text(privacyNote).foregroundStyle(.secondary)
+            }
+        }
+        .font(.callout)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var privacyNote: String {
+        let host = settings.ollamaURL.host() ?? ""
+        return ["localhost", "127.0.0.1", "::1"].contains(host)
+            ? "Gira su questo Mac: il testo non va su Internet ed è gratis."
+            : "Il testo va solo al computer \(host), non su Internet."
+    }
+
+    private var ollamaEnabledBinding: Binding<Bool> {
+        Binding { settings.isOllamaEnabled } set: { settings.setOllamaEnabled($0) }
+    }
+
+    private var ollamaModelBinding: Binding<String> {
+        Binding { settings.model(for: provider) } set: { settings.setModel($0, for: provider) }
+    }
+
+    private func saveAddress() {
+        if settings.setOllamaAddress(draftAddress) {
+            draftAddress = settings.ollamaURL.absoluteString
+        }
+    }
+
+    private func guide(title: String) -> some View {
+        DisclosureGroup(isExpanded: $showsGuide) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(provider.guide.enumerated()), id: \.offset) { index, step in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(index + 1).")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Text(LocalizedStringKey(step))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .font(.callout)
-                .padding(.top, 4)
-            } label: {
-                Text("Come creare la chiave")
-                    .font(.callout)
             }
+            .font(.callout)
+            .padding(.top, 4)
+        } label: {
+            Text(title)
+                .font(.callout)
         }
     }
 

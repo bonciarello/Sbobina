@@ -58,7 +58,7 @@ struct AppModelTests {
             revision: revision?(defaults) ?? RevisionSettings(
                 defaults: defaults,
                 secrets: { _ in InMemorySecretStore(nil) },
-                makeClient: { RevisionClient(provider: $0, apiKey: $1, model: $2) }
+                makeClient: { RevisionClient(provider: $0, apiKey: $1, model: $2, baseURL: $3) }
             )
         )
         return Environment(
@@ -257,7 +257,7 @@ struct AppModelTests {
             revision: RevisionSettings(
                 defaults: env.defaults,
                 secrets: { _ in InMemorySecretStore(nil) },
-                makeClient: { RevisionClient(provider: $0, apiKey: $1, model: $2) }
+                makeClient: { RevisionClient(provider: $0, apiKey: $1, model: $2, baseURL: $3) }
             )
         )
     }
@@ -469,7 +469,7 @@ struct AppModelTests {
             RevisionSettings(
                 defaults: defaults,
                 secrets: { stores[$0]! },
-                makeClient: { RevisionClient(provider: $0, apiKey: $1, model: $2, baseURL: server.baseURL, session: server.session) }
+                makeClient: { provider, key, model, _ in RevisionClient(provider: provider, apiKey: key, model: model, baseURL: server.baseURL, session: server.session) }
             )
         }
         try env.installFakeModel(.bilanciata)
@@ -553,7 +553,7 @@ struct AppModelTests {
 
         env.model.enqueue([try env.audio(named: "Lezione.wav")])
         try await wait("il file viene salvato") { env.model.jobs.first?.state.isFinished == true }
-        #expect(env.model.jobs.first?.note == .warning("Senza revisione: aggiungi una chiave nelle Impostazioni."))
+        #expect(env.model.jobs.first?.note == .warning("Senza revisione: aggiungi una chiave o attiva Ollama nelle Impostazioni."))
     }
 
 }

@@ -39,7 +39,7 @@ struct MainScreen: View {
             case .whisper: LocalEngineRow(model: model)
             }
             if model.revision.isEnabled {
-                ForEach(model.revision.activeProviders) { provider in
+                ForEach(model.revision.activeProviders.filter { !$0.isLocal }) { provider in
                     RevisionBalanceRow(provider: provider, settings: model.revision)
                 }
             }

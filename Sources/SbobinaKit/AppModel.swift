@@ -298,7 +298,7 @@ public final class AppModel {
     private func revise(_ text: String, for id: TranscriptionJob.ID) async throws -> (String, TranscriptionJob.Note?) {
         guard revision.isEnabled else { return (text, nil) }
         guard let reviser = revision.makeReviser() else {
-            return (text, .warning("Senza revisione: aggiungi una chiave nelle Impostazioni."))
+            return (text, .warning("Senza revisione: aggiungi una chiave o attiva Ollama nelle Impostazioni."))
         }
 
         setState(.revising(0, reviser.steps[0].provider), for: id)

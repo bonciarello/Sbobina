@@ -31,7 +31,7 @@ func makeModel(hasKey: Bool = true) -> AppModel {
         revision: RevisionSettings(
             defaults: defaults,
             secrets: { _ in InMemorySecretStore(nil) },
-            makeClient: { RevisionClient(provider: $0, apiKey: $1, model: $2) }
+            makeClient: { RevisionClient(provider: $0, apiKey: $1, model: $2, baseURL: $3) }
         )
     )
 }
@@ -173,6 +173,24 @@ let scenes: [(name: String, model: AppModel, updater: Updater)] = [
             keyChecks: [.openAI: .valid, .deepSeek: .valid]
         )
         model.revision.previewExpandedProvider = .gemini
+        model.applyPreviewState(balance: balance, screen: .revision)
+        return model
+    }(), makeUpdater()),
+    ("revisione-ollama", {
+        let model = makeModel()
+        model.revision.applyPreviewState(
+            enabled: true,
+            order: [.ollama, .openAI, .deepSeek, .anthropic, .gemini],
+            keys: [.openAI: "sk-esempio-8c1d"],
+            keyChecks: [.openAI: .valid],
+            ollamaEnabled: true,
+            ollamaModels: [
+                OllamaModel(name: "gemma4:latest", parameterSize: "8.0B"),
+                OllamaModel(name: "ministral-3:14b", parameterSize: "13.9B"),
+            ],
+            models: [.ollama: "gemma4:latest"]
+        )
+        model.revision.previewExpandedProvider = .ollama
         model.applyPreviewState(balance: balance, screen: .revision)
         return model
     }(), makeUpdater()),

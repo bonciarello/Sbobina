@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Finti OpenAI, Anthropic, Gemini e DeepSeek per provare la revisione del testo senza spendere.
+"""Finti OpenAI, Anthropic, Gemini, DeepSeek e Ollama per provare la revisione del testo senza spendere.
 
 Risponde alle chiamate che Sbobina usa, nel formato di ciascun servizio:
 
@@ -9,6 +9,7 @@ Risponde alle chiamate che Sbobina usa, nel formato di ciascun servizio:
     POST /chat/completions                      DeepSeek
     GET  /v1/models, /v1beta/models, /models    controllo delle chiavi
     GET  /user/balance                          saldo DeepSeek
+    POST /api/chat, GET /api/tags               Ollama (modelli finti: gemma4, ministral-3:14b)
 
 La "revisione" toglie le esitazioni (ehm, uhm), mette la maiuscola all'inizio e il punto
 alla fine. Per puntare l'app a questo server:
@@ -19,9 +20,11 @@ e per tornare ai servizi veri:
 
     defaults delete io.github.bonciarello.Sbobina revisionBaseURL
 
+Per Ollama basta scrivere http://127.0.0.1:18767 come indirizzo nella sua scheda.
+
 Qualsiasi chiave funziona, tranne "invalid". Con --fail si simulano i guasti, per esempio
 --fail openai=credit,anthropic=key fa finire il credito a OpenAI e rifiuta la chiave Anthropic.
-Guasti possibili: credit, key, rate, server.
+Guasti possibili: credit, key, rate, server; per Ollama anche model (modello non installato).
 """
 
 import argparse
@@ -40,7 +43,14 @@ ERRORS = {
     ("gemini", "key"): (400, {"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}}),
     ("deepseek", "credit"): (402, {"error": {"message": "Insufficient Balance", "type": "unknown_error"}}),
     ("deepseek", "key"): (401, {"error": {"message": "Authentication Fails, Your api key is invalid", "type": "authentication_error"}}),
+    ("ollama", "model"): (404, {"error": "model not found, try pulling it first"}),
+    ("ollama", "server"): (500, {"error": "model requires more system memory than is available"}),
 }
+OLLAMA_MODELS = [
+    {"name": "gemma4:latest", "model": "gemma4:latest", "details": {"parameter_size": "8.0B"}, "capabilities": ["completion", "thinking"]},
+    {"name": "ministral-3:14b", "model": "ministral-3:14b", "details": {"parameter_size": "13.9B"}, "capabilities": ["completion"]},
+    {"name": "nomic-embed-text:latest", "model": "nomic-embed-text:latest", "details": {"parameter_size": "137M"}, "capabilities": ["embedding"]},
+]
 GENERIC = {
     "rate": (429, {"error": {"message": "Rate limit reached for requests", "type": "requests", "code": "rate_limit_exceeded"}}),
     "server": (503, {"error": {"message": "The server is overloaded", "type": "server_error"}}),
@@ -77,6 +87,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def provider(self):
         path = self.path.split("?")[0]
+        if path.startswith("/api/"):
+            return "ollama"
         if path.startswith("/v1beta/"):
             return "gemini"
         if path in ("/chat/completions", "/models", "/user/balance"):
@@ -91,7 +103,7 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get("x-goog-api-key") or "")
 
     def failure(self, provider):
-        if self.key() in ("", "invalid"):
+        if provider != "ollama" and self.key() in ("", "invalid"):
             return ERRORS[(provider, "key")]
         kind = self.options.fail.get(provider)
         if kind:
@@ -100,6 +112,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         provider = self.provider()
+        if provider == "ollama":
+            return self.reply(200, {"models": OLLAMA_MODELS})
         error = ERRORS[(provider, "key")] if self.key() in ("", "invalid") else None
         if self.options.fail.get(provider) == "key":
             error = ERRORS[(provider, "key")]
@@ -128,6 +142,10 @@ class Handler(BaseHTTPRequestHandler):
         elif provider == "anthropic":
             text = revise(request["messages"][0]["content"])
             self.reply(200, {"type": "message", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]})
+        elif provider == "ollama":
+            text = revise(request["messages"][-1]["content"])
+            self.reply(200, {"model": request.get("model"), "message": {"role": "assistant", "content": text},
+                             "done": True, "done_reason": "stop"})
         elif provider == "gemini":
             text = revise(request["contents"][0]["parts"][0]["text"])
             self.reply(200, {"candidates": [{"finishReason": "STOP", "content": {"role": "model", "parts": [{"text": text}]}}]})

@@ -120,6 +120,67 @@ struct RevisionClientTests {
         #expect(error(503, #"{"error":{"message":"overloaded"}}"#) == .server(status: 503, message: "overloaded"))
     }
 
+    @Test("Ollama: /api/chat senza chiave, senza ragionamento e con contesto ampio")
+    func ollamaRequest() throws {
+        let client = RevisionClient(
+            provider: .ollama, apiKey: "", model: "gemma4", baseURL: URL(string: "http://192.168.1.20:11434")!
+        )
+        let request = try client.reviseRequest("ciao", style: .light)
+        #expect(request.url?.absoluteString == "http://192.168.1.20:11434/api/chat")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(request.timeoutInterval == 15 * 60)
+        let json = try body(request)
+        #expect(json["model"] as? String == "gemma4")
+        #expect(json["stream"] as? Bool == false)
+        #expect(json["think"] as? Bool == false)
+        let options = try #require(json["options"] as? [String: Any])
+        #expect(options["num_ctx"] as? Int == 8_192)
+        let messages = try #require(json["messages"] as? [[String: String]])
+        #expect(messages.map { $0["role"] } == ["system", "user"])
+    }
+
+    @Test("Ollama: testo, ragionamento tolto, risposta tagliata, errori in chiaro")
+    func ollamaResponses() throws {
+        let ok = #"{"message":{"role":"assistant","content":"<think>\nci penso\n</think>\n\nTesto rivisto."},"done":true,"done_reason":"stop"}"#
+        #expect(try RevisionClient.revisedText(from: Data(ok.utf8), provider: .ollama) == "Testo rivisto.")
+        let cut = #"{"message":{"role":"assistant","content":"a metà"},"done":true,"done_reason":"length"}"#
+        #expect(throws: RevisionError.truncated) { try RevisionClient.revisedText(from: Data(cut.utf8), provider: .ollama) }
+
+        #expect(RevisionClient.error(status: 404, body: Data(#"{"error":"model 'nope' not found"}"#.utf8)) == .modelNotFound)
+        #expect(
+            RevisionClient.error(status: 500, body: Data(#"{"error":"model requires more system memory"}"#.utf8))
+                == .server(status: 500, message: "model requires more system memory")
+        )
+    }
+
+    @Test("Ollama: elenco dei modelli in ordine, senza quelli che non scrivono")
+    func ollamaModels() async throws {
+        let server = StubProtocol.server { request in
+            #expect(request.url?.path() == "/api/tags")
+            return (200, #"""
+            {"models":[
+              {"name":"ministral-3:14b","details":{"parameter_size":"13.9B"},"capabilities":["completion","tools"]},
+              {"name":"nomic-embed-text:latest","details":{"parameter_size":"137M"},"capabilities":["embedding"]},
+              {"name":"gemma4:latest","details":{"parameter_size":"8.0B"}}
+            ]}
+            """#)
+        }
+        let client = RevisionClient(provider: .ollama, apiKey: "", model: "", baseURL: server.baseURL, session: server.session)
+        #expect(try await client.ollamaModels() == [
+            OllamaModel(name: "gemma4:latest", parameterSize: "8.0B"),
+            OllamaModel(name: "ministral-3:14b", parameterSize: "13.9B"),
+        ])
+    }
+
+    @Test("Ollama spento: un messaggio che dice cosa fare")
+    func ollamaUnreachable() async {
+        // Porta 9 (discard): nessuno risponde.
+        let client = RevisionClient(provider: .ollama, apiKey: "", model: "m", baseURL: URL(string: "http://127.0.0.1:9")!)
+        await #expect(throws: RevisionError.network("Ollama non risponde, è aperto?")) {
+            try await client.ollamaModels()
+        }
+    }
+
     @Test("Una chiamata vera passa dalla rete e restituisce il testo")
     func roundTrip() async throws {
         let server = StubProtocol.server { request in
@@ -289,7 +350,7 @@ struct RevisionSettingsTests {
         return RevisionSettings(
             defaults: defaults,
             secrets: { keys.store($0) },
-            makeClient: { provider, key, model in
+            makeClient: { provider, key, model, _ in
                 RevisionClient(provider: provider, apiKey: key, model: model, baseURL: server?.baseURL, session: server?.session ?? .shared)
             }
         )
@@ -313,7 +374,7 @@ struct RevisionSettingsTests {
         let reloaded = makeSettings(defaults: defaults)
         #expect(reloaded.isEnabled)
         #expect(reloaded.style == .fluent)
-        #expect(reloaded.order == [.deepSeek, .openAI, .anthropic, .gemini])
+        #expect(reloaded.order == [.deepSeek, .openAI, .anthropic, .gemini, .ollama])
         #expect(reloaded.model(for: .openAI) == "gpt-6-luna")
         #expect(reloaded.model(for: .gemini) == RevisionProvider.gemini.defaultModel)
 
@@ -321,11 +382,48 @@ struct RevisionSettingsTests {
         #expect(reloaded.model(for: .openAI) == RevisionProvider.openAI.defaultModel)
     }
 
+    @Test("Ollama: acceso, indirizzo e modello scelto restano; senza modello non è pronto")
+    func ollamaSettings() async throws {
+        let defaults = UserDefaults(suiteName: "sbobina.revision.\(UUID().uuidString)")!
+        let settings = makeSettings(defaults: defaults) { request in
+            #expect(request.url?.path() == "/api/tags")
+            return (200, #"{"models":[{"name":"qwen:7b"},{"name":"gemma4:latest"}]}"#)
+        }
+        settings.setEnabled(true)
+        #expect(settings.ollamaURL.absoluteString == "http://localhost:11434")
+        #expect(!settings.isReady(.ollama))
+
+        // Senza modello scelto prende il primo installato.
+        settings.setOllamaEnabled(true)
+        for _ in 0..<200 where settings.ollamaStatus == .loading { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(settings.ollamaModels.map(\.name) == ["gemma4:latest", "qwen:7b"])
+        #expect(settings.model(for: .ollama) == "gemma4:latest")
+        #expect(settings.isReady(.ollama))
+        #expect(settings.activeProviders == [.ollama])
+        #expect(settings.makeReviser()?.steps.map(\.provider) == [.ollama])
+
+        #expect(!settings.setOllamaAddress("ftp://altro"))
+        #expect(settings.setOllamaAddress(" 192.168.1.20:11434/ "))
+        #expect(settings.ollamaURL.absoluteString == "http://192.168.1.20:11434")
+        settings.setModel("qwen:7b", for: .ollama)
+
+        let reloaded = makeSettings(defaults: defaults)
+        #expect(reloaded.isOllamaEnabled)
+        #expect(reloaded.ollamaURL.absoluteString == "http://192.168.1.20:11434")
+        #expect(reloaded.model(for: .ollama) == "qwen:7b")
+
+        // Indirizzo vuoto: torna a quello predefinito.
+        #expect(reloaded.setOllamaAddress(""))
+        #expect(defaults.string(forKey: "revisionOllamaURL") == nil)
+        reloaded.setOllamaEnabled(false)
+        #expect(!reloaded.isReady(.ollama))
+    }
+
     @Test("Un ordine salvato da una versione con meno servizi si completa da solo")
     func incompleteOrder() {
         let defaults = UserDefaults(suiteName: "sbobina.revision.\(UUID().uuidString)")!
         defaults.set(["gemini", "gemini", "sconosciuto"], forKey: "revisionOrder")
-        #expect(makeSettings(defaults: defaults).order == [.gemini, .openAI, .anthropic, .deepSeek])
+        #expect(makeSettings(defaults: defaults).order == [.gemini, .openAI, .anthropic, .deepSeek, .ollama])
     }
 
     @Test("Senza interruttore o senza chiavi non c'è niente da usare")
@@ -333,7 +431,7 @@ struct RevisionSettingsTests {
         let keys = Keys([.deepSeek: "sk-ds", .gemini: "AIza"])
         let settings = makeSettings(keys: keys)
         #expect(settings.makeReviser() == nil)
-        #expect(!settings.isMissingKeys)
+        #expect(!settings.isMissingProviders)
 
         settings.setEnabled(true)
         settings.move(.gemini, by: -1)
@@ -343,7 +441,7 @@ struct RevisionSettingsTests {
         settings.removeKey(for: .gemini)
         settings.removeKey(for: .deepSeek)
         #expect(settings.makeReviser() == nil)
-        #expect(settings.isMissingKeys)
+        #expect(settings.isMissingProviders)
         #expect(keys.stores[.deepSeek]?.read() == nil)
     }
 
@@ -431,7 +529,7 @@ struct RevisionBalanceTests {
         let settings = RevisionSettings(
             defaults: UserDefaults(suiteName: "sbobina.balance.\(UUID().uuidString)")!,
             secrets: { stores[$0]! },
-            makeClient: { RevisionClient(provider: $0, apiKey: $1, model: $2, baseURL: server.baseURL, session: server.session) }
+            makeClient: { provider, key, model, _ in RevisionClient(provider: provider, apiKey: key, model: model, baseURL: server.baseURL, session: server.session) }
         )
 
         settings.refreshBalances()

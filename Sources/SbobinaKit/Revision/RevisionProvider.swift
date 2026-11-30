@@ -6,6 +6,8 @@ public enum RevisionProvider: String, CaseIterable, Identifiable, Codable, Senda
     case anthropic
     case gemini
     case deepSeek = "deepseek"
+    /// Modelli scaricati con Ollama, sul Mac o su un altro computer della rete.
+    case ollama
 
     public var id: String { rawValue }
 
@@ -15,16 +17,21 @@ public enum RevisionProvider: String, CaseIterable, Identifiable, Codable, Senda
         case .anthropic: "Anthropic"
         case .gemini: "Gemini"
         case .deepSeek: "DeepSeek"
+        case .ollama: "Ollama"
         }
     }
 
-    /// Modello usato se l'utente non ne indica un altro.
+    /// Gira su un computer dell'utente: niente chiave, niente credito, il testo non va su Internet.
+    public var isLocal: Bool { self == .ollama }
+
+    /// Modello usato se l'utente non ne indica un altro. Per Ollama dipende da cosa è installato.
     public var defaultModel: String {
         switch self {
         case .openAI: "gpt-6.2-sol"
         case .anthropic: "claude-opus-5-5"
         case .gemini: "gemini-3.8-flash"
         case .deepSeek: "deepseek-flash"
+        case .ollama: ""
         }
     }
 
@@ -35,6 +42,7 @@ public enum RevisionProvider: String, CaseIterable, Identifiable, Codable, Senda
         case .anthropic: URL(string: "https://platform.claude.com/settings/keys")!
         case .gemini: URL(string: "https://aistudio.google.com/apikey")!
         case .deepSeek: URL(string: "https://platform.deepseek.com/api_keys")!
+        case .ollama: URL(string: "https://ollama.com/download")!
         }
     }
 
@@ -45,6 +53,7 @@ public enum RevisionProvider: String, CaseIterable, Identifiable, Codable, Senda
         case .anthropic: URL(string: "https://platform.claude.com/settings/billing")!
         case .gemini: URL(string: "https://aistudio.google.com/billing")!
         case .deepSeek: URL(string: "https://platform.deepseek.com/usage")!
+        case .ollama: URL(string: "https://ollama.com/download")!
         }
     }
 
@@ -85,6 +94,13 @@ public enum RevisionProvider: String, CaseIterable, Identifiable, Codable, Senda
                 "Copia la chiave (inizia con `sk-`): DeepSeek la mostra una volta sola. Incollala qui sopra e premi **Salva**.",
                 "I server di DeepSeek sono in Cina: tienilo presente per i testi riservati.",
             ]
+        case .ollama:
+            [
+                "Scarica Ollama da [ollama.com/download](https://ollama.com/download), spostalo in Applicazioni e aprilo: resta attivo nella barra dei menu.",
+                "Nel Terminale scarica un modello, per esempio `ollama pull gemma4` (circa 10 GB). Con 16 GB di memoria conviene restare sugli 8–14 miliardi di parametri; con 32 GB o più vanno bene anche modelli più grandi.",
+                "Torna qui, premi **Aggiorna** e scegli il modello. Il testo non lascia il Mac ed è gratis, ma la revisione è più lenta che con i servizi online.",
+                "Ollama su un altro computer: avvialo con `OLLAMA_HOST=0.0.0.0 ollama serve` e scrivi qui il suo indirizzo, per esempio `http://192.168.1.20:11434`.",
+            ]
         }
     }
 
@@ -95,6 +111,7 @@ public enum RevisionProvider: String, CaseIterable, Identifiable, Codable, Senda
         case .anthropic: URL(string: "https://api.anthropic.com")!
         case .gemini: URL(string: "https://generativelanguage.googleapis.com")!
         case .deepSeek: URL(string: "https://api.deepseek.com")!
+        case .ollama: URL(string: "http://localhost:11434")!
         }
     }
 

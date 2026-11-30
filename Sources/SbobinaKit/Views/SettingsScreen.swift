@@ -94,7 +94,7 @@ struct SettingsScreen: View {
                 Text("Revisione del testo")
                 Spacer()
                 Text(revisionSummary)
-                    .foregroundStyle(model.revision.isMissingKeys ? Color.orange : Color.secondary)
+                    .foregroundStyle(model.revision.isMissingProviders ? Color.orange : Color.secondary)
                     .lineLimit(1)
                 Image(systemName: "chevron.right")
                     .font(.callout)
@@ -110,7 +110,7 @@ struct SettingsScreen: View {
         let revision = model.revision
         guard revision.isEnabled else { return "Spenta" }
         let providers = revision.activeProviders
-        guard let first = providers.first else { return "Manca una chiave" }
+        guard let first = providers.first else { return "Nessun servizio pronto" }
         return providers.count == 1 ? first.label : "\(first.label) + \(providers.count - 1)"
     }
 

@@ -28,7 +28,7 @@ Sbobina vive nella barra dei menu. Un clic sull'icona apre un popover con tre co
 - **Parte con il Mac.** Al primo avvio da `Applicazioni` si registra tra gli elementi di login. Si disattiva dalle impostazioni.
 - **Segue il tema del sistema.** Chiaro o scuro, con i controlli standard di macOS.
 - **Tiene la chiave al sicuro.** La chiave API sta nel Portachiavi, non in un file di configurazione.
-- **Rilegge il testo con l'AI, se vuoi.** OpenAI, Anthropic, Gemini o DeepSeek sistemano punteggiatura, paragrafi ed esitazioni, oppure trasformano il parlato in prosa. Metti le chiavi che hai e scegli l'ordine: se un servizio finisce il credito, il testo passa al successivo.
+- **Rilegge il testo con l'AI, se vuoi.** OpenAI, Anthropic, Gemini o DeepSeek sistemano punteggiatura, paragrafi ed esitazioni, oppure trasformano il parlato in prosa. Oppure un modello di [Ollama](https://ollama.com) sul tuo Mac, gratis e senza mandare il testo su Internet. Metti le chiavi che hai e scegli l'ordine: se un servizio finisce il credito, il testo passa al successivo.
 - **Si aggiorna da sola.** Quando esce una nuova release su GitHub, in cima al popover compare *Aggiornamento disponibile*: un clic la scarica, la verifica, la installa e riapre l'app.
 
 ## Schermate
@@ -173,7 +173,7 @@ Si aprono con l'ingranaggio in basso a destra nel popover.
 | **Trascrivi con** | *Deepgram* o *Whisper locale*. Il cambio vale per i file messi in coda da quel momento. |
 | **Chiave API Deepgram** | Solo con Deepgram. Viene salvata nel Portachiavi e verificata. Dopo il salvataggio l'app ne mostra solo gli ultimi quattro caratteri. **Rimuovi** la cancella. |
 | **Qualità** | Solo con Whisper locale. Sceglie il modello; se non è sul Mac compare **Scarica**, con la dimensione. Durante il download puoi chiudere il popover; **Annulla** lo ferma. **Elimina** cancella il modello dal disco. Se ne hai scaricati altri, una riga ne mostra lo spazio e li elimina. |
-| **Revisione del testo** | Apre la schermata della revisione con l'AI (vedi sotto). A destra c'è lo stato: *Spenta*, il primo servizio in uso o *Manca una chiave*. |
+| **Revisione del testo** | Apre la schermata della revisione con l'AI (vedi sotto). A destra c'è lo stato: *Spenta*, il primo servizio in uso o *Nessun servizio pronto*. |
 | **Lingua dell'audio** | *Automatica* lascia riconoscere la lingua al motore. Se sai già qual è, sceglierla evita errori sui file brevi o rumorosi. |
 | **Apri al login** | Avvia Sbobina quando accendi il Mac. |
 | **Aggiornamenti** | **Controlla ora** cerca subito una nuova versione e dice com'è andato l'ultimo controllo. Se ce n'è una, **Installa** la mette al posto di quella attuale. |
@@ -185,7 +185,7 @@ Si aprono con l'ingranaggio in basso a destra nel popover.
     <td align="center" width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/revisione-scuro.png">
-        <img src="docs/screenshots/revisione-chiaro.png" width="320" alt="La schermata Revisione del testo con quattro servizi in ordine">
+        <img src="docs/screenshots/revisione-chiaro.png" width="320" alt="La schermata Revisione del testo con cinque servizi in ordine">
       </picture>
       <br><sub>Interruttore, livello di intervento e servizi in ordine di utilizzo</sub>
     </td>
@@ -207,13 +207,34 @@ Si configura da *Impostazioni › Revisione del testo*:
 | --- | --- |
 | **Migliora il testo con l'AI** | Accende o spegne la revisione. Spenta, Sbobina salva il testo così come arriva dal motore. |
 | **Intervento** | *Pulizia leggera*: punteggiatura, paragrafi, parole capite male; toglie esitazioni (ehm, uhm), ripetizioni e frasi lasciate a metà. Stesse parole, stesso ordine. *Riscrittura scorrevole*: trasforma il parlato in testo scritto, con frasi più chiare, senza togliere né aggiungere informazioni. |
-| **Servizi, in ordine di utilizzo** | OpenAI, Anthropic, Gemini e DeepSeek. Un clic su un servizio apre la sua chiave API e il modello; le frecce lo spostano più su o più giù. |
+| **Servizi, in ordine di utilizzo** | OpenAI, Anthropic, Gemini, DeepSeek e Ollama. Un clic su un servizio apre la sua chiave API e il modello (per Ollama: interruttore, indirizzo e modello installato); le frecce lo spostano più su o più giù. |
 
-**L'ordine conta.** Sbobina usa il primo servizio che ha una chiave. Se quel servizio ha finito il credito, rifiuta la chiave, ha troppe richieste, non risponde o restituisce un testo sospetto (molto più corto dell'originale), Sbobina passa al successivo e non lo riprova per il resto di quel file. I servizi senza chiave vengono saltati. Se nessuno riesce, il file viene salvato con il testo originale e la riga lo segnala in arancione, con il motivo per ciascun servizio: la trascrizione non va mai persa.
+**L'ordine conta.** Sbobina usa il primo servizio pronto: con una chiave, o Ollama acceso con un modello scelto. Se quel servizio ha finito il credito, rifiuta la chiave, ha troppe richieste, non risponde o restituisce un testo sospetto (molto più corto dell'originale), Sbobina passa al successivo e non lo riprova per il resto di quel file. I servizi senza chiave, e Ollama se è spento, vengono saltati. Se nessuno riesce, il file viene salvato con il testo originale e la riga lo segnala in arancione, con il motivo per ciascun servizio: la trascrizione non va mai persa.
 
 Il testo viene diviso in pezzi di circa mille parole, così anche una lezione di due ore viene riletta un pezzo alla volta, con l'avanzamento nella riga del file. Se un servizio si ferma a metà, i pezzi rimanenti passano al successivo e quelli già riletti restano.
 
 Le chiavi stanno nel Portachiavi, una per servizio. Appena salvata, ogni chiave viene verificata chiedendo al servizio l'elenco dei modelli, una richiesta gratuita.
+
+### Ollama, sul Mac
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/revisione-ollama-scuro.png">
+    <img src="docs/screenshots/revisione-ollama-chiaro.png" width="320" alt="La scheda di Ollama con il modello gemma4 scelto, primo nell'ordine">
+  </picture>
+</p>
+
+[Ollama](https://ollama.com) fa girare modelli di linguaggio aperti sul Mac. Con Ollama la revisione non ha chiavi né costi e il testo non lascia il computer: insieme a Whisper locale, l'intero percorso dal file al testo rivisto resta sul Mac, anche offline.
+
+1. Scarica Ollama da [ollama.com/download](https://ollama.com/download), spostalo in Applicazioni e aprilo: resta attivo nella barra dei menu.
+2. Nel Terminale scarica un modello, per esempio `ollama pull gemma4` (circa 10 GB). Con 16 GB di memoria conviene restare sugli 8–14 miliardi di parametri; con 32 GB o più vanno bene anche modelli più grandi.
+3. In Sbobina apri la scheda **Ollama**, accendi **Usa Ollama** e scegli il modello: l'elenco mostra quelli installati, con la loro dimensione. Se non ne avevi scelto uno, Sbobina prende il primo.
+
+Sbobina parla con Ollama su `http://localhost:11434` (`POST /api/chat`). Spegne il ragionamento dei modelli che lo hanno (`think: false`), che sul Mac allungherebbe molto i tempi senza servire alla rilettura, e chiede un contesto di 8.192 token, abbastanza per le istruzioni, un pezzo di testo e la sua versione rivista. Con un modello da 8 miliardi di parametri su un M4 un pezzo di mille parole richiede pochi secondi; il primo pezzo aspetta anche che il modello si carichi in memoria.
+
+Ollama può anche stare su un altro computer della rete, per esempio un Mac più potente: lì va avviato con `OLLAMA_HOST=0.0.0.0 ollama serve`, e nel campo **Indirizzo** si scrive il suo, come `192.168.1.20:11434`. In quel caso il testo arriva a quel computer e a nessun altro.
+
+Due ordini tipici: **Ollama per primo**, per non mandare nulla fuori dal Mac e usare un servizio online solo se Ollama è chiuso; oppure **Ollama per ultimo**, come riserva gratuita quando i servizi online finiscono il credito o manca la rete.
 
 ### Saldo dei servizi
 
@@ -225,6 +246,7 @@ Con la revisione accesa, sotto il saldo Deepgram il popover mostra una riga per 
 | OpenAI | **Sul sito ↗**, che apre la pagina del credito | OpenAI non permette di leggere il credito con una chiave API |
 | Anthropic | **Sul sito ↗** | Il credito si vede solo nella Console, nessuna API lo restituisce |
 | Gemini | **Sul sito ↗** | Il credito prepagato si vede solo in AI Studio |
+| Ollama | Nessuna riga | Gira sul tuo computer: non c'è credito da controllare |
 
 Il saldo si aggiorna all'apertura del popover (al massimo una volta al minuto), dopo ogni revisione e quando salvi la chiave. Un clic sul valore apre la pagina del credito del servizio. Le API di amministrazione di OpenAI e Anthropic dicono quanto si è speso, non quanto resta, e richiedono una chiave di amministratore: Sbobina non le usa.
 
@@ -386,7 +408,7 @@ L'unica connessione di rete di Whisper locale è il download del modello da `hug
 
 - Con **Whisper locale** i file non lasciano il Mac: la trascrizione avviene interamente sul computer, anche senza connessione.
 - Con **Deepgram** i file che trascrivi vengono inviati a Deepgram e a nessun altro. Valgono le [condizioni di Deepgram](https://deepgram.com/privacy) su come li tratta.
-- Con la **revisione del testo** accesa, il testo trascritto (non l'audio) viene inviato al servizio di AI in uso: OpenAI, Anthropic, Google o DeepSeek, secondo l'ordine scelto. Valgono le condizioni di ciascun servizio. Con OpenAI la richiesta chiede di non conservare la risposta (`store: false`).
+- Con la **revisione del testo** accesa, il testo trascritto (non l'audio) viene inviato al servizio di AI in uso: OpenAI, Anthropic, Google o DeepSeek, secondo l'ordine scelto. Con **Ollama** resta sul Mac, o va al computer della rete di cui hai scritto l'indirizzo. Valgono le condizioni di ciascun servizio. Con OpenAI la richiesta chiede di non conservare la risposta (`store: false`).
 - La chiave API è custodita nel Portachiavi di login del Mac. Non viene scritta in file, preferenze o log.
 - L'audio estratto dai video è un file temporaneo, cancellato appena finito il caricamento.
 - Non c'è telemetria: oltre a Deepgram e ai servizi di AI che hai configurato, l'app contatta Hugging Face, solo quando scarichi un modello, e GitHub, per leggere l'ultima release e scaricarla quando premi **Installa**. La richiesta a GitHub non contiene dati tuoi.
@@ -494,14 +516,14 @@ Opzioni utili del finto server Deepgram: `--upload 8` rallenta la ricezione per 
 
 ### Provare la revisione del testo
 
-`scripts/mock-llm.py` imita i quattro servizi di AI, ognuno con il suo formato. La sua "revisione" toglie le esitazioni e sistema maiuscole e punti, quanto basta per vedere il percorso completo:
+`scripts/mock-llm.py` imita i servizi di AI, ognuno con il suo formato, Ollama compreso. La sua "revisione" toglie le esitazioni e sistema maiuscole e punti, quanto basta per vedere il percorso completo:
 
 ```bash
 python3 scripts/mock-llm.py --fail openai=credit
 defaults write io.github.bonciarello.Sbobina revisionBaseURL http://127.0.0.1:18767
 ```
 
-Riavvia Sbobina, accendi la revisione e metti una chiave qualsiasi a OpenAI e a DeepSeek: con `--fail openai=credit` il primo risponde «credito esaurito» e il testo passa a DeepSeek. I guasti possibili sono `credit`, `key`, `rate` e `server`, per servizio (`--fail openai=credit,deepseek=key`); la chiave `invalid` viene sempre rifiutata. Il finto DeepSeek ha anche un saldo (`--balance 8.42`), che scende di un centesimo a ogni pezzo riletto. Alla fine:
+Riavvia Sbobina, accendi la revisione e metti una chiave qualsiasi a OpenAI e a DeepSeek: con `--fail openai=credit` il primo risponde «credito esaurito» e il testo passa a DeepSeek. I guasti possibili sono `credit`, `key`, `rate` e `server`, per servizio (`--fail openai=credit,deepseek=key`); la chiave `invalid` viene sempre rifiutata. Il finto DeepSeek ha anche un saldo (`--balance 8.42`), che scende di un centesimo a ogni pezzo riletto. Per il finto Ollama scrivi `127.0.0.1:18767` come indirizzo nella sua scheda: offre due modelli, e `--fail ollama=model` simula un modello non installato. Alla fine:
 
 ```bash
 defaults delete io.github.bonciarello.Sbobina revisionBaseURL
@@ -558,7 +580,7 @@ Controlla la connessione e lo spazio libero, poi premi di nuovo **Scarica**: il 
 Prova una qualità più bassa: *Accurata* è di solito il miglior compromesso, *Massima* è molto più pesante. Il primo file di una coda richiede qualche secondo in più per caricare il modello.
 
 **«Senza revisione» in arancione sotto un file.**
-Nessun servizio è riuscito a rileggere il testo, quindi è stato salvato quello originale. Il messaggio dice il motivo per ogni servizio: *credito esaurito* (ricarica l'account), *chiave non valida* (incollane una nuova), *modello non disponibile* (controlla il nome nel campo **Modello**), *troppe richieste* (riprova più tardi). Con «aggiungi una chiave nelle Impostazioni» la revisione è accesa ma nessun servizio ha una chiave.
+Nessun servizio è riuscito a rileggere il testo, quindi è stato salvato quello originale. Il messaggio dice il motivo per ogni servizio: *credito esaurito* (ricarica l'account), *chiave non valida* (incollane una nuova), *modello non disponibile* (controlla il nome nel campo **Modello**), *troppe richieste* (riprova più tardi). Con «aggiungi una chiave o attiva Ollama nelle Impostazioni» la revisione è accesa ma nessun servizio è pronto. Con Ollama, *Ollama non risponde, è aperto?* vuol dire che l'app Ollama è chiusa o che l'indirizzo è sbagliato; *modello non disponibile* che il modello scelto non è più installato (`ollama list` mostra quelli presenti).
 
 **La revisione ha cambiato troppo il testo.**
 Passa a *Pulizia leggera*, che tiene le stesse parole nello stesso ordine. Se succede anche così, prova un altro servizio o un modello più grande.
