@@ -3,16 +3,18 @@ import SwiftUI
 /// Contenuto del popover: schermata principale oppure impostazioni.
 public struct PopoverView: View {
     private let model: AppModel
+    private let updater: Updater
 
-    public init(model: AppModel) {
+    public init(model: AppModel, updater: Updater) {
         self.model = model
+        self.updater = updater
     }
 
     public var body: some View {
         Group {
             switch model.screen {
-            case .main: MainScreen(model: model)
-            case .settings: SettingsScreen(model: model)
+            case .main: MainScreen(model: model, updater: updater)
+            case .settings: SettingsScreen(model: model, updater: updater)
             }
         }
         .padding(14)
@@ -23,9 +25,13 @@ public struct PopoverView: View {
 
 struct MainScreen: View {
     let model: AppModel
+    let updater: Updater
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if updater.available != nil {
+                UpdateBanner(updater: updater, isBusy: model.isBusy)
+            }
             DropZone(model: model)
             switch model.engine {
             case .deepgram: BalanceRow(model: model)

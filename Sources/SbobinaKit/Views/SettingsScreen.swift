@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SettingsScreen: View {
     let model: AppModel
+    let updater: Updater
     @State private var draftKey = ""
 
     var body: some View {
@@ -65,6 +66,8 @@ struct SettingsScreen: View {
                 }
             }
 
+            updatesSection
+
             Divider()
 
             HStack {
@@ -74,6 +77,53 @@ struct SettingsScreen: View {
                 Spacer()
                 Button("Esci da Sbobina") { NSApp.terminate(nil) }
                     .controlSize(.small)
+            }
+        }
+    }
+
+    // MARK: Aggiornamenti
+
+    private var updatesSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Aggiornamenti")
+                Spacer()
+                if updater.isChecking {
+                    ProgressView().controlSize(.small)
+                }
+                Button("Controlla ora") { updater.checkNow() }
+                    .controlSize(.small)
+                    .disabled(updater.isChecking || updater.phase != nil || updater.currentVersion == nil)
+            }
+            updateStatus
+        }
+    }
+
+    @ViewBuilder private var updateStatus: some View {
+        if let release = updater.available {
+            HStack(spacing: 4) {
+                Text("È disponibile la versione \(release.version.description).")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Installa") {
+                    model.screen = .main
+                    updater.install()
+                }
+                .buttonStyle(.link)
+                .disabled(model.isBusy || updater.phase != nil)
+            }
+            .font(.callout)
+        } else {
+            switch updater.lastOutcome {
+            case .upToDate(let date):
+                note("Sbobina è aggiornata. Ultimo controllo alle \(date.formatted(date: .omitted, time: .shortened)).")
+            case .failed(let reason):
+                Text(reason)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            case nil:
+                note("Le nuove versioni compaiono in cima a questo pannello.")
             }
         }
     }

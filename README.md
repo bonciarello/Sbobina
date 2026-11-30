@@ -28,6 +28,7 @@ Sbobina vive nella barra dei menu. Un clic sull'icona apre un popover con tre co
 - **Parte con il Mac.** Al primo avvio da `Applicazioni` si registra tra gli elementi di login. Si disattiva dalle impostazioni.
 - **Segue il tema del sistema.** Chiaro o scuro, con i controlli standard di macOS.
 - **Tiene la chiave al sicuro.** La chiave API sta nel Portachiavi, non in un file di configurazione.
+- **Si aggiorna da sola.** Quando esce una nuova release su GitHub, in cima al popover compare *Aggiornamento disponibile*: un clic la scarica, la verifica, la installa e riapre l'app.
 
 ## Schermate
 
@@ -96,6 +97,8 @@ Sbobina vive nella barra dei menu. Un clic sull'icona apre un popover con tre co
 ### Da una release
 
 Scarica `Sbobina-x.y.z.zip` dalla pagina [Releases](https://github.com/bonciarello/Sbobina/releases), aprilo e trascina `Sbobina.app` in **Applicazioni**. Se la release non è notarizzata da Apple, al primo avvio macOS la blocca: vai in *Impostazioni di Sistema › Privacy e sicurezza* e premi **Apri comunque**.
+
+Le versioni successive arrivano dall'app stessa: vedi [Aggiornamenti](#aggiornamenti).
 
 ### Dal codice
 
@@ -171,6 +174,29 @@ Si aprono con l'ingranaggio in basso a destra nel popover.
 | **Qualità** | Solo con Whisper locale. Sceglie il modello; se non è sul Mac compare **Scarica**, con la dimensione. Durante il download puoi chiudere il popover; **Annulla** lo ferma. **Elimina** cancella il modello dal disco. Se ne hai scaricati altri, una riga ne mostra lo spazio e li elimina. |
 | **Lingua dell'audio** | *Automatica* lascia riconoscere la lingua al motore. Se sai già qual è, sceglierla evita errori sui file brevi o rumorosi. |
 | **Apri al login** | Avvia Sbobina quando accendi il Mac. |
+| **Aggiornamenti** | **Controlla ora** cerca subito una nuova versione e dice com'è andato l'ultimo controllo. Se ce n'è una, **Installa** la mette al posto di quella attuale. |
+
+## Aggiornamenti
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/aggiornamento-scuro.png">
+    <img src="docs/screenshots/aggiornamento-chiaro.png" width="320" alt="Il popover con il riquadro Aggiornamento disponibile">
+  </picture>
+</p>
+
+Sbobina guarda l'ultima release pubblicata su GitHub poco dopo l'avvio, poi ogni 6 ore e quando apri il popover, se l'ultimo controllo ha più di un'ora. Se la versione è più recente di quella in uso, in cima al popover compare **Aggiornamento disponibile**, con il link alle novità. Premendo **Installa** l'app:
+
+1. scarica l'archivio della release, con l'avanzamento nel riquadro (**Annulla** lo ferma);
+2. ne controlla l'impronta SHA-256 con quella che GitHub dichiara per il file (o con il file `.sha256` allegato alla release);
+3. lo estrae e verifica che dentro ci sia Sbobina, con la versione annunciata e una firma valida dello stesso team di sviluppo della versione installata;
+4. sostituisce l'app nella sua cartella e la riapre.
+
+Se un controllo fallisce l'app non viene toccata e il riquadro spiega il motivo, con **Riprova**. Durante una trascrizione o il download di un modello il pulsante resta disattivato, per non interrompere il lavoro.
+
+I controlli automatici non segnalano errori: senza rete semplicemente non succede niente. Le versioni di prova (*pre-release*) e le bozze non vengono mai proposte.
+
+Perché gli aggiornamenti funzionino, le release devono essere firmate con lo stesso certificato dell'app installata (vedi [Pubblicare una release](#pubblicare-una-release)). La stessa firma evita anche che macOS chieda di nuovo l'accesso al Portachiavi e alla cartella Documenti dopo l'aggiornamento.
 
 ## Whisper locale
 
@@ -251,7 +277,7 @@ L'unica connessione di rete di Whisper locale è il download del modello da `hug
 - Con **Deepgram** i file che trascrivi vengono inviati a Deepgram e a nessun altro. Valgono le [condizioni di Deepgram](https://deepgram.com/privacy) su come li tratta.
 - La chiave API è custodita nel Portachiavi di login del Mac. Non viene scritta in file, preferenze o log.
 - L'audio estratto dai video è un file temporaneo, cancellato appena finito il caricamento.
-- Non c'è telemetria: oltre a Deepgram, l'app contatta solo Hugging Face, e solo quando scarichi un modello.
+- Non c'è telemetria: oltre a Deepgram, l'app contatta Hugging Face, solo quando scarichi un modello, e GitHub, per leggere l'ultima release e scaricarla quando premi **Installa**. La richiesta a GitHub non contiene dati tuoi.
 
 ## Struttura del progetto
 
@@ -262,6 +288,7 @@ Sources/
   SbobinaKit/               logica e interfaccia
     Deepgram/               client HTTP, modelli, errori
     Whisper/                motore locale, decodifica dell'audio, catalogo e download dei modelli
+    Update/                 controllo delle release su GitHub e installazione degli aggiornamenti
     Views/                  viste SwiftUI del popover
     AppModel.swift          stato dell'app: coda, motore, saldo, impostazioni
     Media.swift             riconoscimento dei formati, estrazione dell'audio
@@ -272,7 +299,7 @@ Sources/
   Snapshots/                genera le immagini di questo README
 Tests/SbobinaKitTests/      test
 Resources/                  Info.plist e icona
-scripts/                    compilazione, icona, finto server Deepgram
+scripts/                    compilazione, icona, firma delle release, finti server Deepgram e GitHub
 .github/workflows/          pubblicazione delle release
 ```
 
@@ -313,17 +340,25 @@ git push origin v1.1.0
 
 oppure da *Actions › Release › Run workflow*, scrivendo la versione: il tag viene creato sul commit scelto. La versione del tag finisce nell'`Info.plist` dell'app, il numero dell'esecuzione diventa il numero di build.
 
-Senza altro l'app è firmata ad hoc, e chi la scarica deve autorizzarla al primo avvio. Per firmarla con un certificato Developer ID e farla notarizzare da Apple, aggiungi questi segreti al repository (*Settings › Secrets and variables › Actions*):
+Senza altro l'app è firmata ad hoc, e chi la scarica deve autorizzarla al primo avvio. In più l'aggiornamento dall'app rifiuta una release firmata ad hoc quando la versione installata ha un certificato. Per firmare le release con il tuo certificato basta un comando, una volta sola:
+
+```bash
+./scripts/setup-release-signing.sh
+```
+
+Lo script sceglie il primo certificato *Developer ID Application* o *Apple Development* del Portachiavi, lo esporta con una password casuale (macOS chiede il permesso di esportare la chiave privata) e lo carica nei segreti del repository con `gh`. Il file `.p12` resta in una cartella temporanea, cancellata alla fine. Un certificato *Apple Development* scade dopo un anno: quando lo rinnovi, rilancia lo script.
+
+Con un certificato *Developer ID* l'app può anche essere notarizzata da Apple. Questi sono tutti i segreti del repository (*Settings › Secrets and variables › Actions*):
 
 | Segreto | Contenuto |
 | --- | --- |
-| `MACOS_CERTIFICATE` | Il certificato *Developer ID Application* esportato in `.p12`, codificato in base64 (`base64 -i certificato.p12 \| pbcopy`) |
+| `MACOS_CERTIFICATE` | Il certificato *Developer ID Application* o *Apple Development* esportato in `.p12`, codificato in base64 |
 | `MACOS_CERTIFICATE_PASSWORD` | La password del `.p12` |
 | `APPLE_ID` | L'Apple ID dell'account sviluppatore |
 | `APPLE_TEAM_ID` | Il Team ID, 10 caratteri |
 | `APPLE_APP_PASSWORD` | Una password per app, generata su [appleid.apple.com](https://appleid.apple.com) |
 
-Con i primi due l'app viene firmata con hardened runtime; con tutti e cinque viene anche notarizzata e il ticket viene allegato all'app.
+Con i primi due l'app viene firmata con il certificato (con hardened runtime, se è Developer ID); con tutti e cinque e un certificato Developer ID viene anche notarizzata e il ticket viene allegato all'app.
 
 ### Provare senza consumare credito
 
@@ -342,7 +377,29 @@ defaults delete io.github.bonciarello.Sbobina apiBaseURL
 
 L'app accetta un indirizzo alternativo solo se è `localhost` o `127.0.0.1`: la chiave non può essere dirottata verso un altro computer.
 
-Opzioni utili del finto server: `--upload 8` rallenta la ricezione per osservare la barra di avanzamento, `--processing 5` allunga la finta elaborazione. Le chiavi `invalid` e `member` simulano una chiave rifiutata e una senza accesso al saldo.
+Opzioni utili del finto server Deepgram: `--upload 8` rallenta la ricezione per osservare la barra di avanzamento, `--processing 5` allunga la finta elaborazione. Le chiavi `invalid` e `member` simulano una chiave rifiutata e una senza accesso al saldo.
+
+### Provare gli aggiornamenti
+
+`scripts/mock-releases.py` fa la parte di GitHub: annuncia una release e serve il suo archivio. Così il percorso completo, dal riquadro nel popover al riavvio, si prova senza pubblicare niente:
+
+```bash
+# L'app installata, e un archivio con una versione più alta
+APP_VERSION=1.2.0 make install
+APP_VERSION=1.2.1 ./scripts/build-app.sh
+ditto -c -k --keepParent build/Sbobina.app /tmp/Sbobina-1.2.1.zip
+
+python3 scripts/mock-releases.py /tmp/Sbobina-1.2.1.zip --version 1.2.1
+defaults write io.github.bonciarello.Sbobina updatesBaseURL http://127.0.0.1:18766
+```
+
+Riavvia Sbobina e apri il popover: dopo qualche secondo compare il riquadro. Con `--no-digest` il finto GitHub omette l'impronta e l'app usa il file `.sha256`, come per le release più vecchie. Alla fine:
+
+```bash
+defaults delete io.github.bonciarello.Sbobina updatesBaseURL
+```
+
+Anche qui l'app accetta solo `localhost` o `127.0.0.1`.
 
 ## Problemi comuni
 
@@ -369,6 +426,12 @@ Controlla la connessione e lo spazio libero, poi premi di nuovo **Scarica**: il 
 
 **Whisper è lento.**
 Prova una qualità più bassa: *Accurata* è di solito il miglior compromesso, *Massima* è molto più pesante. Il primo file di una coda richiede qualche secondo in più per caricare il modello.
+
+**«La nuova versione non ha la stessa firma di questa».**
+La release è firmata con un certificato diverso da quello dell'app installata, oppure ad hoc. Succede se il workflow non ha i segreti di firma o se hai cambiato certificato. Lancia `./scripts/setup-release-signing.sh` e pubblica di nuovo; intanto puoi installare la release a mano dalla sua pagina.
+
+**«Non è possibile sostituire Sbobina in questa cartella».**
+L'utente con cui usi il Mac non può scrivere nella cartella dell'app (per esempio se `/Applications/Sbobina.app` è stata copiata da un altro utente). Scarica la release a mano e sostituisci l'app dal Finder.
 
 **L'app non parte al login.**
 Controlla che sia in `/Applications` e che l'interruttore *Apri al login* sia attivo. Se l'hai disattivata da *Impostazioni di Sistema › Generali › Elementi login*, riattivala lì.

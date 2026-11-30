@@ -5,17 +5,27 @@ import Synchronization
 /// così i test possono girare in parallelo senza disturbarsi.
 final class StubProtocol: URLProtocol, @unchecked Sendable {
     typealias Handler = @Sendable (URLRequest) -> (status: Int, body: String)
+    typealias DataHandler = @Sendable (URLRequest) -> (status: Int, body: Data)
 
-    private static let handlers = Mutex<[String: Handler]>([:])
+    private static let handlers = Mutex<[String: DataHandler]>([:])
 
     /// Restituisce l'indirizzo base e la sessione da passare a `DeepgramClient`.
     static func server(_ handler: @escaping Handler) -> (baseURL: URL, session: URLSession) {
+        let server = dataServer { request in
+            let (status, body) = handler(request)
+            return (status, Data(body.utf8))
+        }
+        return (server.baseURL, URLSession(configuration: server.configuration))
+    }
+
+    /// Come `server`, per risposte binarie e per chi vuole la configurazione invece della sessione.
+    static func dataServer(_ handler: @escaping DataHandler) -> (baseURL: URL, configuration: URLSessionConfiguration) {
         let host = "stub-\(UUID().uuidString.lowercased()).test"
         handlers.withLock { $0[host] = handler }
 
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubProtocol.self]
-        return (URL(string: "https://\(host)")!, URLSession(configuration: configuration))
+        return (URL(string: "https://\(host)")!, configuration)
     }
 
     override class func canInit(with request: URLRequest) -> Bool {
@@ -43,7 +53,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
             headerFields: ["Content-Type": "application/json"]
         )!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
     }
 

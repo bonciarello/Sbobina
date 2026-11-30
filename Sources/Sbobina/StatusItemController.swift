@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 final class StatusItemController: NSObject, NSPopoverDelegate, NSWindowDelegate {
     private let model: AppModel
+    private let updater: Updater
     private let statusItem: NSStatusItem
     private let popover = NSPopover()
 
@@ -18,8 +19,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate, NSWindowDelegate 
 
     var isPopoverShown: Bool { popover.isShown }
 
-    init(model: AppModel) {
+    init(model: AppModel, updater: Updater) {
         self.model = model
+        self.updater = updater
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
 
@@ -114,7 +116,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate, NSWindowDelegate 
     // MARK: Popover
 
     private func configurePopover() {
-        let host = NSHostingController(rootView: PopoverView(model: model))
+        let host = NSHostingController(rootView: PopoverView(model: model, updater: updater))
         host.sizingOptions = [.preferredContentSize]
         popover.contentViewController = host
         // La chiusura è gestita qui sotto: con `.transient` il popover sparirebbe
@@ -153,6 +155,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate, NSWindowDelegate 
 
         if !popover.isShown {
             model.refreshOnOpen()
+            updater.checkIfStale()
             syncAppearance()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             installMonitors()

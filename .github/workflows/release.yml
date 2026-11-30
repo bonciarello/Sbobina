@@ -8,10 +8,13 @@
 # Le note della release elencano le modifiche dall'ultima versione (commit e pull request).
 #
 # Firma e notarizzazione sono facoltative. Senza segreti l'app è firmata ad hoc e macOS
-# chiede di autorizzarla al primo avvio. Con questi segreti del repository viene firmata
-# con il certificato Developer ID e notarizzata da Apple:
-#   MACOS_CERTIFICATE           certificato "Developer ID Application" esportato in .p12, in base64
+# chiede di autorizzarla al primo avvio; inoltre l'aggiornamento dall'app la rifiuta se la
+# versione installata è firmata con un certificato. Con questi segreti del repository viene
+# firmata con il certificato indicato (scripts/setup-release-signing.sh li imposta):
+#   MACOS_CERTIFICATE           certificato "Developer ID Application" o "Apple Development"
+#                               esportato in .p12, in base64
 #   MACOS_CERTIFICATE_PASSWORD  password del .p12
+# Con un certificato Developer ID l'app viene anche notarizzata, se ci sono questi segreti:
 #   APPLE_ID                    Apple ID dell'account sviluppatore      (per la notarizzazione)
 #   APPLE_TEAM_ID               Team ID, 10 caratteri                   (per la notarizzazione)
 #   APPLE_APP_PASSWORD          password per app generata su appleid.apple.com (per la notarizzazione)
@@ -77,7 +80,7 @@ jobs:
       - name: Test
         run: swift test
 
-      - name: Certificato Developer ID
+      - name: Certificato di firma
         if: env.MACOS_CERTIFICATE != ''
         run: |
           keychain="$RUNNER_TEMP/release.keychain-db"
@@ -96,13 +99,19 @@ jobs:
           security list-keychains -d user -s "$keychain" "${existing[@]}"
           rm "$certificate"
 
-          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ { print $2; exit }')"
+          identities="$(security find-identity -v -p codesigning "$keychain")"
+          identity="$(echo "$identities" | awk '/Developer ID Application/ { print $2; exit }')"
+          if [ -n "$identity" ]; then
+            # Solo un certificato Developer ID permette hardened runtime e notarizzazione.
+            echo "CODESIGN_HARDENED=1" >> "$GITHUB_ENV"
+          else
+            identity="$(echo "$identities" | awk '/Apple Development/ { print $2; exit }')"
+          fi
           if [ -z "$identity" ]; then
-            echo "::error::Nel certificato non c'è un'identità Developer ID Application."
+            echo "::error::Nel certificato non c'è un'identità Developer ID Application o Apple Development."
             exit 1
           fi
           echo "CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
-          echo "CODESIGN_HARDENED=1" >> "$GITHUB_ENV"
 
       - name: Compilazione
         env:

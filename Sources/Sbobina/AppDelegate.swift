@@ -4,6 +4,7 @@ import SbobinaKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: AppModel!
+    private var updater: Updater!
     private var statusItem: StatusItemController!
     private let notifier = Notifier()
 
@@ -13,7 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = MainMenu.make()
 
         model = AppModel.live()
-        statusItem = StatusItemController(model: model)
+        updater = Updater.live()
+        statusItem = StatusItemController(model: model, updater: updater)
 
         model.onJobFinished = { [weak self] job in
             guard let self, !self.statusItem.isPopoverShown else { return }
@@ -24,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         enableLaunchAtLoginOnFirstRun()
         showSettingsOnFirstRun()
+        updater.startAutomaticChecks()
     }
 
     /// Riaprire l'app mentre è già attiva (da Spotlight o dal Finder) mostra il popover.

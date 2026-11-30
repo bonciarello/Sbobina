@@ -30,6 +30,35 @@ func makeModel(hasKey: Bool = true) -> AppModel {
     )
 }
 
+struct NoInstaller: UpdateInstalling {
+    func install(_ release: AppRelease, onPhase: @escaping @Sendable (UpdatePhase) -> Void) async throws {}
+}
+
+@MainActor
+func makeUpdater(available: Bool = false) -> Updater {
+    let updater = Updater(
+        currentVersion: AppVersion("1.1.0"),
+        fetchLatest: { nil },
+        installer: NoInstaller(),
+        relaunch: {}
+    )
+    if available {
+        updater.applyPreviewState(available: AppRelease(
+            version: AppVersion("1.2.0")!,
+            pageURL: URL(string: "https://github.com/bonciarello/Sbobina/releases/tag/v1.2.0")!,
+            archiveURL: URL(string: "https://github.com/bonciarello/Sbobina/releases/download/v1.2.0/Sbobina-1.2.0.zip")!,
+            archiveSize: 4_400_000,
+            sha256: nil,
+            checksumURL: nil
+        ))
+    } else {
+        // Le 10:30 di oggi, così l'immagine non cambia a ogni rigenerazione.
+        let checked = Calendar.current.date(bySettingHour: 10, minute: 30, second: 0, of: .now)!
+        updater.applyPreviewState(lastOutcome: .upToDate(checked))
+    }
+    return updater
+}
+
 func source(_ name: String) -> URL {
     URL(fileURLWithPath: "/Users/esempio/Downloads/\(name)")
 }
@@ -40,12 +69,12 @@ func saved(_ name: String) -> URL {
 
 let balance = Balance(amount: 187.42, units: "usd")
 
-let scenes: [(name: String, model: AppModel)] = [
+let scenes: [(name: String, model: AppModel, updater: Updater)] = [
     ("principale", {
         let model = makeModel()
         model.applyPreviewState(balance: balance)
         return model
-    }()),
+    }(), makeUpdater()),
     ("in-corso", {
         let model = makeModel()
         model.applyPreviewState(
@@ -57,7 +86,7 @@ let scenes: [(name: String, model: AppModel)] = [
             balance: balance
         )
         return model
-    }()),
+    }(), makeUpdater()),
     ("completata", {
         let model = makeModel()
         model.applyPreviewState(
@@ -69,13 +98,13 @@ let scenes: [(name: String, model: AppModel)] = [
             balance: Balance(amount: 187.13, units: "usd")
         )
         return model
-    }()),
-    ("primo-avvio", makeModel(hasKey: false)),
+    }(), makeUpdater()),
+    ("primo-avvio", makeModel(hasKey: false), makeUpdater()),
     ("impostazioni", {
         let model = makeModel()
         model.applyPreviewState(balance: balance, keyCheck: .valid, screen: .settings)
         return model
-    }()),
+    }(), makeUpdater()),
     ("whisper", {
         let model = makeModel()
         model.applyPreviewState(
@@ -88,7 +117,7 @@ let scenes: [(name: String, model: AppModel)] = [
             installedModels: [.accurata]
         )
         return model
-    }()),
+    }(), makeUpdater()),
     ("impostazioni-whisper", {
         let model = makeModel()
         model.applyPreviewState(
@@ -97,15 +126,20 @@ let scenes: [(name: String, model: AppModel)] = [
             modelDownload: .init(model: .accurata, phase: .downloading(0.42))
         )
         return model
-    }()),
+    }(), makeUpdater()),
+    ("aggiornamento", {
+        let model = makeModel()
+        model.applyPreviewState(balance: balance)
+        return model
+    }(), makeUpdater(available: true)),
 ]
 
 // MARK: Disegno
 
 @MainActor
-func render(_ model: AppModel, appearance name: NSAppearance.Name) throws -> Data {
+func render(_ model: AppModel, updater: Updater, appearance name: NSAppearance.Name) throws -> Data {
     let appearance = NSAppearance(named: name)!
-    let content = PopoverView(model: model)
+    let content = PopoverView(model: model, updater: updater)
         .background(Color(nsColor: .windowBackgroundColor))
         .clipShape(.rect(cornerRadius: 12, style: .continuous))
 
@@ -152,7 +186,7 @@ func render(_ model: AppModel, appearance name: NSAppearance.Name) throws -> Dat
 for scene in scenes {
     for (suffix, appearance) in [("chiaro", NSAppearance.Name.aqua), ("scuro", .darkAqua)] {
         let file = outputDirectory.appending(path: "\(scene.name)-\(suffix).png")
-        try render(scene.model, appearance: appearance).write(to: file)
+        try render(scene.model, updater: scene.updater, appearance: appearance).write(to: file)
         print(file.path)
     }
 }

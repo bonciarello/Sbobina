@@ -158,6 +158,11 @@ public final class AppModel {
         }
     }
 
+    /// Vero mentre l'app lavora a un file o scarica un modello: chiuderla adesso farebbe perdere il lavoro.
+    public var isBusy: Bool {
+        activity != .idle || modelDownload != nil
+    }
+
     /// Mette in coda i file; quelli non supportati compaiono subito come errore.
     public func enqueue(_ urls: [URL]) {
         let files = urls.filter(\.isFileURL)
