@@ -28,6 +28,7 @@ Sbobina vive nella barra dei menu. Un clic sull'icona apre un popover con tre co
 - **Parte con il Mac.** Al primo avvio da `Applicazioni` si registra tra gli elementi di login. Si disattiva dalle impostazioni.
 - **Segue il tema del sistema.** Chiaro o scuro, con i controlli standard di macOS.
 - **Tiene la chiave al sicuro.** La chiave API sta nel Portachiavi, non in un file di configurazione.
+- **Rilegge il testo con l'AI, se vuoi.** OpenAI, Anthropic, Gemini o DeepSeek sistemano punteggiatura, paragrafi ed esitazioni, oppure trasformano il parlato in prosa. Metti le chiavi che hai e scegli l'ordine: se un servizio finisce il credito, il testo passa al successivo.
 - **Si aggiorna da sola.** Quando esce una nuova release su GitHub, in cima al popover compare *Aggiornamento disponibile*: un clic la scarica, la verifica, la installa e riapre l'app.
 
 ## Schermate
@@ -172,9 +173,114 @@ Si aprono con l'ingranaggio in basso a destra nel popover.
 | **Trascrivi con** | *Deepgram* o *Whisper locale*. Il cambio vale per i file messi in coda da quel momento. |
 | **Chiave API Deepgram** | Solo con Deepgram. Viene salvata nel Portachiavi e verificata. Dopo il salvataggio l'app ne mostra solo gli ultimi quattro caratteri. **Rimuovi** la cancella. |
 | **Qualità** | Solo con Whisper locale. Sceglie il modello; se non è sul Mac compare **Scarica**, con la dimensione. Durante il download puoi chiudere il popover; **Annulla** lo ferma. **Elimina** cancella il modello dal disco. Se ne hai scaricati altri, una riga ne mostra lo spazio e li elimina. |
+| **Revisione del testo** | Apre la schermata della revisione con l'AI (vedi sotto). A destra c'è lo stato: *Spenta*, il primo servizio in uso o *Manca una chiave*. |
 | **Lingua dell'audio** | *Automatica* lascia riconoscere la lingua al motore. Se sai già qual è, sceglierla evita errori sui file brevi o rumorosi. |
 | **Apri al login** | Avvia Sbobina quando accendi il Mac. |
 | **Aggiornamenti** | **Controlla ora** cerca subito una nuova versione e dice com'è andato l'ultimo controllo. Se ce n'è una, **Installa** la mette al posto di quella attuale. |
+
+## Revisione del testo
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/revisione-scuro.png">
+        <img src="docs/screenshots/revisione-chiaro.png" width="320" alt="La schermata Revisione del testo con quattro servizi in ordine">
+      </picture>
+      <br><sub>Interruttore, livello di intervento e servizi in ordine di utilizzo</sub>
+    </td>
+    <td align="center" width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/revisione-in-corso-scuro.png">
+        <img src="docs/screenshots/revisione-in-corso-chiaro.png" width="320" alt="Un file in revisione con DeepSeek e uno già rivisto con OpenAI">
+      </picture>
+      <br><sub>Durante la revisione la riga dice quale servizio sta lavorando</sub>
+    </td>
+  </tr>
+</table>
+
+La trascrizione automatica restituisce il parlato così com'è: senza punteggiatura sensata, con le esitazioni, le ripetizioni e qualche parola capita male. Con **Migliora il testo con l'AI** acceso, dopo la trascrizione un servizio di AI rilegge il testo e Sbobina salva solo la versione rivista. Funziona con entrambi i motori, Deepgram e Whisper locale.
+
+Si configura da *Impostazioni › Revisione del testo*:
+
+| Voce | Cosa fa |
+| --- | --- |
+| **Migliora il testo con l'AI** | Accende o spegne la revisione. Spenta, Sbobina salva il testo così come arriva dal motore. |
+| **Intervento** | *Pulizia leggera*: punteggiatura, paragrafi, parole capite male; toglie esitazioni (ehm, uhm), ripetizioni e frasi lasciate a metà. Stesse parole, stesso ordine. *Riscrittura scorrevole*: trasforma il parlato in testo scritto, con frasi più chiare, senza togliere né aggiungere informazioni. |
+| **Servizi, in ordine di utilizzo** | OpenAI, Anthropic, Gemini e DeepSeek. Un clic su un servizio apre la sua chiave API e il modello; le frecce lo spostano più su o più giù. |
+
+**L'ordine conta.** Sbobina usa il primo servizio che ha una chiave. Se quel servizio ha finito il credito, rifiuta la chiave, ha troppe richieste, non risponde o restituisce un testo sospetto (molto più corto dell'originale), Sbobina passa al successivo e non lo riprova per il resto di quel file. I servizi senza chiave vengono saltati. Se nessuno riesce, il file viene salvato con il testo originale e la riga lo segnala in arancione, con il motivo per ciascun servizio: la trascrizione non va mai persa.
+
+Il testo viene diviso in pezzi di circa mille parole, così anche una lezione di due ore viene riletta un pezzo alla volta, con l'avanzamento nella riga del file. Se un servizio si ferma a metà, i pezzi rimanenti passano al successivo e quelli già riletti restano.
+
+Le chiavi stanno nel Portachiavi, una per servizio. Appena salvata, ogni chiave viene verificata chiedendo al servizio l'elenco dei modelli, una richiesta gratuita.
+
+### Saldo dei servizi
+
+Con la revisione accesa, sotto il saldo Deepgram il popover mostra una riga per ogni servizio che ha una chiave, nell'ordine scelto. Lo stesso valore compare nella scheda del servizio, nelle impostazioni.
+
+| Servizio | Cosa mostra Sbobina | Perché |
+| --- | --- | --- |
+| DeepSeek | Il credito rimasto, per esempio *8,42 USD*, in arancione quando non basta più per nuove richieste | DeepSeek lo comunica con la chiave API (`GET /user/balance`) |
+| OpenAI | **Sul sito ↗**, che apre la pagina del credito | OpenAI non permette di leggere il credito con una chiave API |
+| Anthropic | **Sul sito ↗** | Il credito si vede solo nella Console, nessuna API lo restituisce |
+| Gemini | **Sul sito ↗** | Il credito prepagato si vede solo in AI Studio |
+
+Il saldo si aggiorna all'apertura del popover (al massimo una volta al minuto), dopo ogni revisione e quando salvi la chiave. Un clic sul valore apre la pagina del credito del servizio. Le API di amministrazione di OpenAI e Anthropic dicono quanto si è speso, non quanto resta, e richiedono una chiave di amministratore: Sbobina non le usa.
+
+### Come creare le chiavi
+
+Ogni servizio, nelle impostazioni, ha la sua guida (**Come creare la chiave**, aperta da sola finché la chiave manca). Lo scopo è una chiave dedicata a Sbobina, con un tetto di spesa: se un giorno va persa, la revochi senza toccare il resto.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/revisione-guida-scuro.png">
+    <img src="docs/screenshots/revisione-guida-chiaro.png" width="320" alt="La scheda di Gemini con la guida per creare la chiave">
+  </picture>
+</p>
+
+**OpenAI**
+
+1. Accedi a [platform.openai.com](https://platform.openai.com) e in **Settings › Billing** aggiungi credito. Il credito è prepagato: decidi tu se attivare la ricarica automatica.
+2. In **Settings › Limits** imposta un budget mensile, così una spesa inattesa si ferma da sola.
+3. In **Settings › Projects** crea un progetto **Sbobina**: spese e chiavi restano separate dal resto.
+4. In **API keys › Create new secret key** scegli il progetto Sbobina, nome **Sbobina**, permessi **Restricted**: **Models** in lettura e **Responses** in scrittura, il resto **None**. Se la verifica in Sbobina segnala un errore di permessi, ricreala con **All**.
+5. Copia la chiave (inizia con `sk-`): OpenAI la mostra una volta sola.
+
+**Anthropic**
+
+1. Accedi a [platform.claude.com](https://platform.claude.com) e in **Settings › Billing** acquista crediti. Sono prepagati; la ricarica automatica è facoltativa.
+2. In **Settings › Workspaces** crea un workspace **Sbobina** e imposta un **Monthly limit**: Sbobina non potrà spendere oltre quel tetto.
+3. In **Settings › API keys › Create key** scegli il workspace Sbobina, nome **Sbobina** e, se vuoi, una scadenza.
+4. Copia la chiave (inizia con `sk-ant-`): la Console la mostra una volta sola.
+
+**Gemini**
+
+1. Accedi a [aistudio.google.com](https://aistudio.google.com) con il tuo account Google.
+2. In **Get API key › Create API key** scegli o crea un progetto. Le chiavi create in AI Studio sono già limitate alla Gemini API; una chiave vecchia senza limiti va ristretta con **Restrict to Gemini API only**, altrimenti Google la rifiuta.
+3. Premi **Set up billing** e carica credito (Prepay, minimo 5 $). Senza billing restano i limiti bassi del piano gratuito, in cui Google può usare i testi inviati per migliorare i suoi prodotti: per trascrizioni private conviene attivarlo.
+4. Copia la chiave (inizia con `AIza`).
+
+**DeepSeek**
+
+1. Registrati su [platform.deepseek.com](https://platform.deepseek.com).
+2. In **Top up** ricarica il saldo. È prepagato e non si ricarica da solo: quando finisce, Sbobina passa al servizio successivo.
+3. In **API keys › Create new API key** chiamala **Sbobina**.
+4. Copia la chiave (inizia con `sk-`): DeepSeek la mostra una volta sola.
+5. I server di DeepSeek sono in Cina: tienilo presente per i testi riservati.
+
+I nomi delle voci di menu sono quelli dei siti a fine novembre 2026 e possono cambiare.
+
+| Servizio | Modello predefinito | Dove si crea la chiave |
+| --- | --- | --- |
+| OpenAI | `gpt-6.2-sol` | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) |
+| Anthropic | `claude-opus-5-5` | [platform.claude.com/settings/keys](https://platform.claude.com/settings/keys) |
+| Gemini | `gemini-3.8-flash` | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
+| DeepSeek | `deepseek-flash` | [platform.deepseek.com/api_keys](https://platform.deepseek.com/api_keys) |
+
+Il modello si cambia nel campo **Modello** del servizio; vuoto torna a quello predefinito. Con Anthropic, sui modelli che lo permettono, Sbobina chiede uno sforzo di ragionamento basso (la rilettura non ne richiede molto) e attiva il ripiego automatico di Anthropic su un altro modello se un filtro di sicurezza rifiuta il testo.
+
+La revisione costa: ogni servizio addebita il testo inviato e quello restituito sul tuo account. Per un'ora di lezione (circa 9.000 parole) si tratta in genere di qualche centesimo con i modelli veloci, di più con quelli grandi.
 
 ## Aggiornamenti
 
@@ -231,7 +337,12 @@ flowchart LR
     M -- Whisper locale --> W1[Decodifica in PCM<br>mono a 16 kHz]
     W1 --> W2[whisper.cpp con Metal]
     W2 --> E
-    E --> F[~/Documents/Trascrizioni/nome.txt]
+    E --> R{Revisione<br>accesa?}
+    R -- no --> F[~/Documents/Trascrizioni/nome.txt]
+    R -- sì --> P[Pezzi da ~1.000 parole<br>al primo servizio con chiave]
+    P -- errore o credito finito --> P2[Servizio successivo]
+    P2 --> F
+    P --> F
 ```
 
 ### Deepgram
@@ -275,9 +386,10 @@ L'unica connessione di rete di Whisper locale è il download del modello da `hug
 
 - Con **Whisper locale** i file non lasciano il Mac: la trascrizione avviene interamente sul computer, anche senza connessione.
 - Con **Deepgram** i file che trascrivi vengono inviati a Deepgram e a nessun altro. Valgono le [condizioni di Deepgram](https://deepgram.com/privacy) su come li tratta.
+- Con la **revisione del testo** accesa, il testo trascritto (non l'audio) viene inviato al servizio di AI in uso: OpenAI, Anthropic, Google o DeepSeek, secondo l'ordine scelto. Valgono le condizioni di ciascun servizio. Con OpenAI la richiesta chiede di non conservare la risposta (`store: false`).
 - La chiave API è custodita nel Portachiavi di login del Mac. Non viene scritta in file, preferenze o log.
 - L'audio estratto dai video è un file temporaneo, cancellato appena finito il caricamento.
-- Non c'è telemetria: oltre a Deepgram, l'app contatta Hugging Face, solo quando scarichi un modello, e GitHub, per leggere l'ultima release e scaricarla quando premi **Installa**. La richiesta a GitHub non contiene dati tuoi.
+- Non c'è telemetria: oltre a Deepgram e ai servizi di AI che hai configurato, l'app contatta Hugging Face, solo quando scarichi un modello, e GitHub, per leggere l'ultima release e scaricarla quando premi **Installa**. La richiesta a GitHub non contiene dati tuoi.
 
 ## Struttura del progetto
 
@@ -288,6 +400,7 @@ Sources/
   SbobinaKit/               logica e interfaccia
     Deepgram/               client HTTP, modelli, errori
     Whisper/                motore locale, decodifica dell'audio, catalogo e download dei modelli
+    Revision/               revisione del testo con l'AI: servizi, pezzi, passaggio al successivo
     Update/                 controllo delle release su GitHub e installazione degli aggiornamenti
     Views/                  viste SwiftUI del popover
     AppModel.swift          stato dell'app: coda, motore, saldo, impostazioni
@@ -299,7 +412,7 @@ Sources/
   Snapshots/                genera le immagini di questo README
 Tests/SbobinaKitTests/      test
 Resources/                  Info.plist e icona
-scripts/                    compilazione, icona, firma delle release, finti server Deepgram e GitHub
+scripts/                    compilazione, icona, firma delle release, finti server Deepgram, AI e GitHub
 .github/workflows/          pubblicazione delle release
 ```
 
@@ -379,6 +492,23 @@ L'app accetta un indirizzo alternativo solo se è `localhost` o `127.0.0.1`: la 
 
 Opzioni utili del finto server Deepgram: `--upload 8` rallenta la ricezione per osservare la barra di avanzamento, `--processing 5` allunga la finta elaborazione. Le chiavi `invalid` e `member` simulano una chiave rifiutata e una senza accesso al saldo.
 
+### Provare la revisione del testo
+
+`scripts/mock-llm.py` imita i quattro servizi di AI, ognuno con il suo formato. La sua "revisione" toglie le esitazioni e sistema maiuscole e punti, quanto basta per vedere il percorso completo:
+
+```bash
+python3 scripts/mock-llm.py --fail openai=credit
+defaults write io.github.bonciarello.Sbobina revisionBaseURL http://127.0.0.1:18767
+```
+
+Riavvia Sbobina, accendi la revisione e metti una chiave qualsiasi a OpenAI e a DeepSeek: con `--fail openai=credit` il primo risponde «credito esaurito» e il testo passa a DeepSeek. I guasti possibili sono `credit`, `key`, `rate` e `server`, per servizio (`--fail openai=credit,deepseek=key`); la chiave `invalid` viene sempre rifiutata. Il finto DeepSeek ha anche un saldo (`--balance 8.42`), che scende di un centesimo a ogni pezzo riletto. Alla fine:
+
+```bash
+defaults delete io.github.bonciarello.Sbobina revisionBaseURL
+```
+
+Anche qui solo `localhost` o `127.0.0.1`: le chiavi non possono finire altrove.
+
 ### Provare gli aggiornamenti
 
 `scripts/mock-releases.py` fa la parte di GitHub: annuncia una release e serve il suo archivio. Così il percorso completo, dal riquadro nel popover al riavvio, si prova senza pubblicare niente:
@@ -426,6 +556,12 @@ Controlla la connessione e lo spazio libero, poi premi di nuovo **Scarica**: il 
 
 **Whisper è lento.**
 Prova una qualità più bassa: *Accurata* è di solito il miglior compromesso, *Massima* è molto più pesante. Il primo file di una coda richiede qualche secondo in più per caricare il modello.
+
+**«Senza revisione» in arancione sotto un file.**
+Nessun servizio è riuscito a rileggere il testo, quindi è stato salvato quello originale. Il messaggio dice il motivo per ogni servizio: *credito esaurito* (ricarica l'account), *chiave non valida* (incollane una nuova), *modello non disponibile* (controlla il nome nel campo **Modello**), *troppe richieste* (riprova più tardi). Con «aggiungi una chiave nelle Impostazioni» la revisione è accesa ma nessun servizio ha una chiave.
+
+**La revisione ha cambiato troppo il testo.**
+Passa a *Pulizia leggera*, che tiene le stesse parole nello stesso ordine. Se succede anche così, prova un altro servizio o un modello più grande.
 
 **«La nuova versione non ha la stessa firma di questa».**
 La release è firmata con un certificato diverso da quello dell'app installata, oppure ad hoc. Succede se il workflow non ha i segreti di firma o se hai cambiato certificato. Lancia `./scripts/setup-release-signing.sh` e pubblica di nuovo; intanto puoi installare la release a mano dalla sua pagina.

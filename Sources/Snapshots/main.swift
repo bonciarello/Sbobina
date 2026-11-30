@@ -18,15 +18,21 @@ app.setActivationPolicy(.prohibited)
 
 @MainActor
 func makeModel(hasKey: Bool = true) -> AppModel {
-    AppModel(
+    let defaults = UserDefaults(suiteName: "sbobina.snapshots.\(UUID().uuidString)")!
+    return AppModel(
         secrets: InMemorySecretStore(hasKey ? "esempio-di-chiave-3f9a" : nil),
         store: TranscriptStore(directory: URL(fileURLWithPath: "/tmp/Trascrizioni")),
-        defaults: UserDefaults(suiteName: "sbobina.snapshots.\(UUID().uuidString)")!,
+        defaults: defaults,
         loginItem: FakeLoginItem(isEnabled: true),
         makeClient: { DeepgramClient(apiKey: $0) },
         models: WhisperModelStore(directory: URL(fileURLWithPath: "/tmp/Sbobina-snapshots-modelli")),
         whisper: WhisperEngine(),
-        downloadModel: { _, _, _ in }
+        downloadModel: { _, _, _ in },
+        revision: RevisionSettings(
+            defaults: defaults,
+            secrets: { _ in InMemorySecretStore(nil) },
+            makeClient: { RevisionClient(provider: $0, apiKey: $1, model: $2) }
+        )
     )
 }
 
@@ -125,6 +131,49 @@ let scenes: [(name: String, model: AppModel, updater: Updater)] = [
             engine: .whisper,
             modelDownload: .init(model: .accurata, phase: .downloading(0.42))
         )
+        return model
+    }(), makeUpdater()),
+    ("revisione-in-corso", {
+        let model = makeModel()
+        model.revision.applyPreviewState(
+            enabled: true,
+            keys: [.openAI: "x", .deepSeek: "x"],
+            balances: [.deepSeek: .value(ProviderBalance(balance: Balance(amount: 8.42, units: "usd"), isAvailable: true))]
+        )
+        model.applyPreviewState(
+            jobs: [
+                TranscriptionJob(source: source("Lezione 13 - Diritto privato.mp4"), state: .revising(0.6, .deepSeek)),
+                TranscriptionJob(
+                    source: source("Lezione 12 - Diritto privato.mp4"),
+                    state: .done(saved("Lezione 12 - Diritto privato.txt")),
+                    note: .info("Rivista con OpenAI")
+                ),
+            ],
+            balance: balance
+        )
+        return model
+    }(), makeUpdater()),
+    ("revisione", {
+        let model = makeModel()
+        model.revision.applyPreviewState(
+            enabled: true,
+            order: [.openAI, .deepSeek, .anthropic, .gemini],
+            keys: [.openAI: "sk-esempio-8c1d", .deepSeek: "sk-esempio-42fa"],
+            keyChecks: [.openAI: .valid, .deepSeek: .valid]
+        )
+        model.applyPreviewState(balance: balance, screen: .revision)
+        return model
+    }(), makeUpdater()),
+    ("revisione-guida", {
+        let model = makeModel()
+        model.revision.applyPreviewState(
+            enabled: true,
+            order: [.openAI, .deepSeek, .anthropic, .gemini],
+            keys: [.openAI: "sk-esempio-8c1d", .deepSeek: "sk-esempio-42fa"],
+            keyChecks: [.openAI: .valid, .deepSeek: .valid]
+        )
+        model.revision.previewExpandedProvider = .gemini
+        model.applyPreviewState(balance: balance, screen: .revision)
         return model
     }(), makeUpdater()),
     ("aggiornamento", {

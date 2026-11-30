@@ -49,10 +49,28 @@ struct JobRow: View {
                 .accessibilityLabel("Trascrizione sul Mac")
             caption("Trascrizione sul Mac \(Int(fraction * 100))%")
                 .monospacedDigit()
+        case .revising(let fraction, let provider):
+            ProgressView(value: fraction)
+                .controlSize(.small)
+                .accessibilityLabel("Revisione del testo")
+            caption("Revisione con \(provider.label) \(Int(fraction * 100))%")
+                .monospacedDigit()
         case .done(let file):
             caption("Salvata come \(file.lastPathComponent)")
                 .lineLimit(1)
                 .truncationMode(.middle)
+            switch job.note {
+            case .info(let text):
+                caption(text)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .warning(let text):
+                Label(text, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            case nil:
+                EmptyView()
+            }
         case .failed(let message):
             Text(message)
                 .font(.callout)
@@ -71,7 +89,7 @@ struct JobRow: View {
             }
         case .failed:
             iconButton("xmark", "Rimuovi dall'elenco") { model.remove(job.id) }
-        case .queued, .preparing, .uploading, .transcribing, .loadingModel, .recognizing:
+        case .queued, .preparing, .uploading, .transcribing, .loadingModel, .recognizing, .revising:
             iconButton("xmark", "Annulla") { model.remove(job.id) }
         }
     }

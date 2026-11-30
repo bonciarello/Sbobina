@@ -38,7 +38,8 @@ struct AppModelTests {
         apiKey: String? = "chiave-di-prova-1234",
         whisper: FakeWhisper = FakeWhisper(),
         handler: @escaping StubProtocol.Handler = { _ in (200, Fixtures.listen(transcript: "Testo di prova.")) },
-        downloadModel: AppModel.ModelDownloading? = nil
+        downloadModel: AppModel.ModelDownloading? = nil,
+        revision: ((UserDefaults) -> RevisionSettings)? = nil
     ) throws -> Environment {
         let root = try Fixtures.temporaryDirectory()
         let server = StubProtocol.server(handler)
@@ -53,7 +54,12 @@ struct AppModelTests {
             makeClient: { DeepgramClient(apiKey: $0, baseURL: server.baseURL, session: server.session) },
             models: WhisperModelStore(directory: root.appending(path: "Modelli")),
             whisper: whisper,
-            downloadModel: downloadModel ?? { _, _, _ in }
+            downloadModel: downloadModel ?? { _, _, _ in },
+            revision: revision?(defaults) ?? RevisionSettings(
+                defaults: defaults,
+                secrets: { _ in InMemorySecretStore(nil) },
+                makeClient: { RevisionClient(provider: $0, apiKey: $1, model: $2) }
+            )
         )
         return Environment(
             model: model, secrets: secrets, loginItem: loginItem, defaults: defaults, root: root, whisper: whisper
@@ -247,7 +253,12 @@ struct AppModelTests {
             makeClient: { DeepgramClient(apiKey: $0) },
             models: env.models,
             whisper: env.whisper,
-            downloadModel: { _, _, _ in }
+            downloadModel: { _, _, _ in },
+            revision: RevisionSettings(
+                defaults: env.defaults,
+                secrets: { _ in InMemorySecretStore(nil) },
+                makeClient: { RevisionClient(provider: $0, apiKey: $1, model: $2) }
+            )
         )
     }
 
@@ -441,6 +452,110 @@ struct AppModelTests {
         #expect(env.model.installedModels.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: env.models.url(for: .rapida).path))
     }
+
+    // MARK: Revisione del testo
+
+    /// Ambiente con Whisper finto e revisione accesa, con un finto server per i servizi di AI.
+    private func makeRevisionEnvironment(
+        keys: [RevisionProvider: String],
+        order: [RevisionProvider]? = nil,
+        handler: @escaping StubProtocol.Handler
+    ) throws -> Environment {
+        let server = StubProtocol.server(handler)
+        let stores = Dictionary(uniqueKeysWithValues: RevisionProvider.allCases.map { ($0, InMemorySecretStore(keys[$0])) })
+        let env = try makeEnvironment(apiKey: nil, whisper: FakeWhisper(text: "ehm allora oggi parliamo di contratti")) { _ in
+            (500, "{}")
+        } revision: { defaults in
+            RevisionSettings(
+                defaults: defaults,
+                secrets: { stores[$0]! },
+                makeClient: { RevisionClient(provider: $0, apiKey: $1, model: $2, baseURL: server.baseURL, session: server.session) }
+            )
+        }
+        try env.installFakeModel(.bilanciata)
+        env.model.refreshOnOpen()
+        env.model.setEngine(.whisper)
+        env.model.setWhisperModel(.bilanciata)
+        env.model.revision.setEnabled(true)
+        if let order {
+            for provider in order.reversed() {
+                while env.model.revision.order.first != provider { env.model.revision.move(provider, by: -1) }
+            }
+        }
+        return env
+    }
+
+    @Test("Con la revisione accesa si salva il testo rivisto, con il servizio usato")
+    func revisedTranscript() async throws {
+        let env = try makeRevisionEnvironment(keys: [.deepSeek: "sk-ds"]) { request in
+            switch request.url?.path() {
+            case "/user/balance":
+                return (200, #"{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"4.20"}]}"#)
+            default:
+                #expect(request.url?.path() == "/chat/completions")
+                return (200, #"{"choices":[{"finish_reason":"stop","message":{"content":"Allora, oggi parliamo di contratti."}}]}"#)
+            }
+        }
+        defer { try? FileManager.default.removeItem(at: env.root) }
+
+        env.model.enqueue([try env.audio(named: "Lezione.wav")])
+        try await wait("il file viene trascritto e rivisto") { env.model.jobs.first?.state.isFinished == true }
+
+        let expected = env.transcripts.appending(path: "Lezione.txt")
+        #expect(env.model.jobs.first?.state == .done(expected))
+        #expect(env.model.jobs.first?.note == .info("Rivista con DeepSeek"))
+        #expect(try String(contentsOf: expected, encoding: .utf8) == "Allora, oggi parliamo di contratti.\n")
+        // Dopo la revisione il saldo di DeepSeek viene riletto.
+        try await wait("il saldo arriva") { env.model.revision.balances[.deepSeek] != nil && env.model.revision.balances[.deepSeek] != .loading }
+        #expect(env.model.revision.balances[.deepSeek] == .value(ProviderBalance(balance: Balance(amount: 4.2, units: "usd"), isAvailable: true)))
+    }
+
+    @Test("Credito finito sul primo servizio: rivede il secondo e la riga lo dice")
+    func revisionFallback() async throws {
+        let env = try makeRevisionEnvironment(keys: [.openAI: "sk-oa", .deepSeek: "sk-ds"], order: [.openAI, .deepSeek]) { request in
+            switch request.url?.path() {
+            case "/v1/responses":
+                (429, #"{"error":{"message":"You exceeded your current quota","type":"insufficient_quota","code":"insufficient_quota"}}"#)
+            default:
+                (200, #"{"choices":[{"finish_reason":"stop","message":{"content":"Allora, oggi parliamo di contratti."}}]}"#)
+            }
+        }
+        defer { try? FileManager.default.removeItem(at: env.root) }
+
+        env.model.enqueue([try env.audio(named: "Lezione.wav")])
+        try await wait("il file viene rivisto dal secondo servizio") { env.model.jobs.first?.state.isFinished == true }
+        #expect(env.model.jobs.first?.note == .info("Rivista con DeepSeek (OpenAI: credito esaurito)"))
+    }
+
+    @Test("Se nessun servizio riesce, si salva il testo originale con un avviso")
+    func revisionFailureKeepsTranscript() async throws {
+        let env = try makeRevisionEnvironment(keys: [.anthropic: "sk-ant"]) { _ in
+            (401, #"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#)
+        }
+        defer { try? FileManager.default.removeItem(at: env.root) }
+
+        env.model.enqueue([try env.audio(named: "Lezione.wav")])
+        try await wait("il file viene salvato comunque") { env.model.jobs.first?.state.isFinished == true }
+
+        let expected = env.transcripts.appending(path: "Lezione.txt")
+        #expect(env.model.jobs.first?.state == .done(expected))
+        #expect(env.model.jobs.first?.note == .warning("Senza revisione. Anthropic: chiave non valida."))
+        #expect(try String(contentsOf: expected, encoding: .utf8) == "ehm allora oggi parliamo di contratti\n")
+    }
+
+    @Test("Revisione accesa senza chiavi: il testo si salva com'è e la riga lo segnala")
+    func revisionWithoutKeys() async throws {
+        let env = try makeRevisionEnvironment(keys: [:]) { request in
+            Issue.record("Nessuna chiamata attesa: \(request.url?.absoluteString ?? "")")
+            return (500, "{}")
+        }
+        defer { try? FileManager.default.removeItem(at: env.root) }
+
+        env.model.enqueue([try env.audio(named: "Lezione.wav")])
+        try await wait("il file viene salvato") { env.model.jobs.first?.state.isFinished == true }
+        #expect(env.model.jobs.first?.note == .warning("Senza revisione: aggiungi una chiave nelle Impostazioni."))
+    }
+
 }
 
 /// Finto Whisper: restituisce un testo fisso, opzionalmente fermandosi a metà.

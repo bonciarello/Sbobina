@@ -6,7 +6,7 @@ import Observation
 @Observable
 public final class AppModel {
     public enum Screen: Sendable {
-        case main, settings
+        case main, settings, revision
     }
 
     /// Esito del controllo della chiave appena salvata.
@@ -74,6 +74,8 @@ public final class AppModel {
     private let models: WhisperModelStore
     private let whisper: any LocalTranscriber
     private let downloadModel: ModelDownloading
+    /// Revisione del testo con l'AI, con le sue impostazioni.
+    public let revision: RevisionSettings
 
     @ObservationIgnored private var activeJob: (id: TranscriptionJob.ID, task: Task<Void, Never>)?
     @ObservationIgnored private var balanceTask: Task<Void, Never>?
@@ -93,7 +95,8 @@ public final class AppModel {
         makeClient: @escaping @Sendable (String) -> DeepgramClient,
         models: WhisperModelStore,
         whisper: any LocalTranscriber,
-        downloadModel: @escaping ModelDownloading
+        downloadModel: @escaping ModelDownloading,
+        revision: RevisionSettings
     ) {
         self.secrets = secrets
         self.store = store
@@ -103,6 +106,7 @@ public final class AppModel {
         self.models = models
         self.whisper = whisper
         self.downloadModel = downloadModel
+        self.revision = revision
 
         apiKey = secrets.read().flatMap { $0.isEmpty ? nil : $0 }
         language = defaults.string(forKey: Self.languageKey)
@@ -132,7 +136,8 @@ public final class AppModel {
             makeClient: { DeepgramClient(apiKey: $0, baseURL: baseURL) },
             models: .applicationSupport,
             whisper: WhisperEngine(),
-            downloadModel: { try await downloader.download($0, into: $1, onPhase: $2) }
+            downloadModel: { try await downloader.download($0, into: $1, onPhase: $2) },
+            revision: .live(defaults: defaults)
         )
     }
 
@@ -153,7 +158,7 @@ public final class AppModel {
     public var activity: Activity {
         guard let active = jobs.first(where: \.state.isActive) else { return .idle }
         switch active.state {
-        case .uploading(let fraction), .recognizing(let fraction): return .progress(fraction)
+        case .uploading(let fraction), .recognizing(let fraction), .revising(let fraction, _): return .progress(fraction)
         default: return .working
         }
     }
@@ -276,13 +281,53 @@ public final class AppModel {
     }
 
     private func save(_ transcript: Transcript, from source: URL, for id: TranscriptionJob.ID) async throws {
+        let (text, note) = try await revise(transcript.text, for: id)
+
         // La prima scrittura in Documenti fa comparire la richiesta di permesso
         // di macOS: fuori dal thread principale non blocca l'interfaccia.
         let store = store
         let saved = try await Task.detached {
-            try store.save(transcript.text, sourceName: source.lastPathComponent)
+            try store.save(text, sourceName: source.lastPathComponent)
         }.value
         setState(.done(saved), for: id)
+        if let index = jobs.firstIndex(where: { $0.id == id }) { jobs[index].note = note }
+    }
+
+    /// Passa il testo all'AI se la revisione è accesa. Se nessun servizio riesce a rileggerlo,
+    /// resta il testo originale: la trascrizione non va mai persa.
+    private func revise(_ text: String, for id: TranscriptionJob.ID) async throws -> (String, TranscriptionJob.Note?) {
+        guard revision.isEnabled else { return (text, nil) }
+        guard let reviser = revision.makeReviser() else {
+            return (text, .warning("Senza revisione: aggiungi una chiave nelle Impostazioni."))
+        }
+
+        setState(.revising(0, reviser.steps[0].provider), for: id)
+        do {
+            let outcome = try await reviser.revise(text) { [weak self] fraction, provider in
+                Task { @MainActor in self?.revisionProgressed(to: fraction, provider: provider, for: id) }
+            }
+            try Task.checkCancellation()
+            revision.refreshBalances(force: true)
+            let names = outcome.providers.map(\.label).joined(separator: " e ")
+            if outcome.skipped.isEmpty {
+                return (outcome.text, .info("Rivista con \(names)"))
+            }
+            let reasons = outcome.skipped.map { "\($0.provider.label): \($0.reason)" }.joined(separator: "; ")
+            return (outcome.text, .info("Rivista con \(names) (\(reasons))"))
+        } catch let failure as RevisionFailure {
+            revision.refreshBalances(force: true)
+            return (text, .warning("Senza revisione. \(failure.localizedDescription)."))
+        }
+    }
+
+    private func revisionProgressed(to fraction: Double, provider: RevisionProvider, for id: TranscriptionJob.ID) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }),
+              case .revising(let current, let currentProvider) = jobs[index].state
+        else { return }
+        // Gli aggiornamenti possono arrivare fuori ordine: l'avanzamento non torna indietro.
+        if fraction > current || (fraction == current && provider != currentProvider) {
+            jobs[index].state = .revising(fraction, provider)
+        }
     }
 
     private func localPhaseChanged(to phase: LocalTranscriptionPhase, for id: TranscriptionJob.ID) {
@@ -526,6 +571,7 @@ public final class AppModel {
         launchAtLogin = loginItem.isEnabled
         if modelDownload == nil { installedModels = models.installedModels() }
         if engine == .deepgram { refreshBalance() }
+        revision.refreshBalances()
     }
 
     // MARK: File

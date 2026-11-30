@@ -14,13 +14,15 @@ public struct TranscriptionJob: Identifiable, Equatable, Sendable {
         case loadingModel
         /// Whisper locale: frazione dell'audio già trascritta, tra 0 e 1.
         case recognizing(Double)
+        /// Revisione del testo con l'AI: frazione già riletta e servizio in uso.
+        case revising(Double, RevisionProvider)
         /// File di testo salvato.
         case done(URL)
         case failed(String)
 
         public var isActive: Bool {
             switch self {
-            case .preparing, .uploading, .transcribing, .loadingModel, .recognizing: true
+            case .preparing, .uploading, .transcribing, .loadingModel, .recognizing, .revising: true
             case .queued, .done, .failed: false
             }
         }
@@ -33,14 +35,22 @@ public struct TranscriptionJob: Identifiable, Equatable, Sendable {
         }
     }
 
+    /// Riga in più sotto un file salvato: com'è andata la revisione del testo.
+    public enum Note: Equatable, Sendable {
+        case info(String)
+        case warning(String)
+    }
+
     public let id: UUID
     public let source: URL
     public var state: State
+    public var note: Note?
 
-    public init(id: UUID = UUID(), source: URL, state: State = .queued) {
+    public init(id: UUID = UUID(), source: URL, state: State = .queued, note: Note? = nil) {
         self.id = id
         self.source = source
         self.state = state
+        self.note = note
     }
 
     public var name: String { source.lastPathComponent }

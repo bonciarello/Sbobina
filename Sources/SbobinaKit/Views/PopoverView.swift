@@ -15,6 +15,7 @@ public struct PopoverView: View {
             switch model.screen {
             case .main: MainScreen(model: model, updater: updater)
             case .settings: SettingsScreen(model: model, updater: updater)
+            case .revision: RevisionScreen(model: model, settings: model.revision)
             }
         }
         .padding(14)
@@ -36,6 +37,11 @@ struct MainScreen: View {
             switch model.engine {
             case .deepgram: BalanceRow(model: model)
             case .whisper: LocalEngineRow(model: model)
+            }
+            if model.revision.isEnabled {
+                ForEach(model.revision.activeProviders) { provider in
+                    RevisionBalanceRow(provider: provider, settings: model.revision)
+                }
             }
 
             if !model.jobs.isEmpty {
@@ -161,6 +167,65 @@ struct LocalEngineRow: View {
                 .foregroundStyle(.secondary)
                 .help("I file non lasciano questo Mac")
                 .accessibilityLabel("I file non lasciano questo Mac")
+        }
+    }
+}
+
+/// Credito di un servizio di AI usato per la revisione. Chi non lo comunica rimanda al suo sito.
+struct RevisionBalanceRow: View {
+    let provider: RevisionProvider
+    let settings: RevisionSettings
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Saldo \(provider.label)")
+                .foregroundStyle(.secondary)
+            Spacer()
+            RevisionBalanceValue(provider: provider, settings: settings)
+        }
+    }
+}
+
+/// Valore del credito, oppure il collegamento alla pagina del servizio.
+struct RevisionBalanceValue: View {
+    let provider: RevisionProvider
+    let settings: RevisionSettings
+
+    var body: some View {
+        if provider.reportsBalance {
+            switch settings.balances[provider] {
+            case .value(let value):
+                HStack(spacing: 4) {
+                    if !value.isAvailable {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .help("Credito esaurito")
+                            .accessibilityLabel("Credito esaurito")
+                    }
+                    Link(destination: provider.billingPage) {
+                        Text(value.balance.formatted).monospacedDigit()
+                    }
+                    .foregroundStyle(value.isAvailable ? Color.primary : Color.orange)
+                    .help("Apri la pagina del credito di \(provider.label)")
+                }
+            case .loading:
+                ProgressView().controlSize(.small)
+            case .failed:
+                Link("Non disponibile", destination: provider.billingPage)
+                    .foregroundStyle(.secondary)
+                    .help("Apri la pagina del credito di \(provider.label)")
+            case nil:
+                Text("—").foregroundStyle(.secondary)
+            }
+        } else {
+            Link(destination: provider.billingPage) {
+                HStack(spacing: 3) {
+                    Text("Sul sito")
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption)
+                }
+            }
+            .help("\(provider.label) mostra il credito solo sul suo sito")
         }
     }
 }

@@ -40,6 +40,8 @@ struct SettingsScreen: View {
 
             Divider()
 
+            revisionRow
+
             HStack {
                 Text("Lingua dell'audio")
                 Spacer()
@@ -79,6 +81,37 @@ struct SettingsScreen: View {
                     .controlSize(.small)
             }
         }
+    }
+
+    // MARK: Revisione
+
+    /// Porta alla schermata della revisione con l'AI, con un riassunto dello stato.
+    private var revisionRow: some View {
+        Button {
+            model.screen = .revision
+        } label: {
+            HStack(spacing: 6) {
+                Text("Revisione del testo")
+                Spacer()
+                Text(revisionSummary)
+                    .foregroundStyle(model.revision.isMissingKeys ? Color.orange : Color.secondary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Revisione del testo, \(revisionSummary)")
+    }
+
+    private var revisionSummary: String {
+        let revision = model.revision
+        guard revision.isEnabled else { return "Spenta" }
+        let providers = revision.activeProviders
+        guard let first = providers.first else { return "Manca una chiave" }
+        return providers.count == 1 ? first.label : "\(first.label) + \(providers.count - 1)"
     }
 
     // MARK: Aggiornamenti
